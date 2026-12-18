@@ -156,17 +156,17 @@ def test_mid_pa_pitching_change():
 
 def test_fuzzy_match():
     players = [
-        {'id': 1, 'first_name': 'John', 'last_name': 'Doogan', 'roster': 'Varsity', 'gc_name_full_1': 'John Doogan'},
-        {'id': 2, 'first_name': 'Brady', 'last_name': 'Doyle', 'roster': 'Varsity'},
-        {'id': 3, 'first_name': 'Bill', 'last_name': 'Doyle', 'roster': 'Junior Varsity'},
-        {'id': 4, 'first_name': 'Colin', 'last_name': 'Leckman', 'roster': 'Varsity'},
+        {'id': 1, 'first_name': 'Sam', 'last_name': 'Porter', 'roster': 'Varsity', 'gc_name_full_1': 'Sam Porter'},
+        {'id': 2, 'first_name': 'Ben', 'last_name': 'Hale', 'roster': 'Varsity'},
+        {'id': 3, 'first_name': 'Bo', 'last_name': 'Hale', 'roster': 'Junior Varsity'},
+        {'id': 4, 'first_name': 'Max', 'last_name': 'Garrison', 'roster': 'Varsity'},
     ]
-    m = gcp.fuzzy_match_names(['John Doogan', 'Jon Doogan', 'B Doyle', 'B Dolye', 'Colin Leckmann', '#4'], players, roster='Varsity')
-    assert (m['John Doogan']['score'], m['John Doogan']['player_id']) == (1.0, 1)
-    assert m['Jon Doogan']['auto'] and m['Jon Doogan']['player_id'] == 1
-    assert m['B Doyle']['player_id'] == 2                 # roster beats the JV Doyle
-    assert not m['B Dolye']['auto'] and m['B Dolye']['suggestions'][0][0] == 2
-    assert m['Colin Leckmann']['player_id'] == 4
+    m = gcp.fuzzy_match_names(['Sam Porter', 'Sim Porter', 'B Hale', 'B Hlae', 'Max Garrisson', '#4'], players, roster='Varsity')
+    assert (m['Sam Porter']['score'], m['Sam Porter']['player_id']) == (1.0, 1)
+    assert m['Sim Porter']['auto'] and m['Sim Porter']['player_id'] == 1
+    assert m['B Hale']['player_id'] == 2                 # roster beats the JV Hale
+    assert not m['B Hlae']['auto'] and m['B Hlae']['suggestions'][0][0] == 2
+    assert m['Max Garrisson']['player_id'] == 4
     assert m['#4']['player_id'] is None
     assert gcp.next_free_gc_name_column(players[0]) == 'gc_name_full_2'
 
@@ -200,6 +200,41 @@ def test_blank_pitcher_and_override_fill_forward():
     assert [p['pitcher_name'] for p in pas] == ['C Brown', '#12', 'D Gray', 'D Gray']
     gcp.build_pitch_events(pas)
     assert {e['pitcher_name'] for e in pas[3]['events']} == {'D Gray'}
+
+
+# Newer GC exports leave opponent names out entirely.
+UNNAMED = """Top 1st - Visitors
+Ground Out
+3 Outs
+advances to 3rd on the same pitch, In play.
+grounds out to second baseman A Smith.
+Single
+VIS 1 - DVNP 0
+Ball 1, steals 2nd, In play.
+singles on a line drive to left fielder D Lee, scores.
+Walk
+2 Outs
+Ball 1, Ball 2, Ball 3, Ball 4.
+walks, C Brown pitching.
+Strikeout
+2 Outs
+Ball 1, caught stealing 2nd, catcher B Jones, Strike 1 looking, Strike 2 looking, Strike 3 looking.
+strikes out looking, C Brown pitching.
+Single
+In play.
+singles on a line drive to left fielder D Lee."""
+
+
+def test_unnamed_runners():
+    game = gcp.parse_gc_text(UNNAMED)
+    pas, *_ = gcp.build_plate_appearances(game, 'DVNP')
+    assert gcp.build_pitch_events(pas) == []
+    assert all(pa['batter_name'] is None for pa in pas)
+    bases = lambda e, w: ''.join('x' if e[f'runner_{b}b_{w}'] else '-' for b in (1, 2, 3))
+    ends = [bases(pa['events'][-1], 'after') for pa in pas]
+    # single, caught stealing + K, walk, single (steal 2nd, scores), ground out (runner to 3rd)
+    assert ends == ['x--', '---', 'x--', 'x--', '--x']
+    assert pas[3]['runs_on_play'] == 1
 
 
 if __name__ == '__main__':
