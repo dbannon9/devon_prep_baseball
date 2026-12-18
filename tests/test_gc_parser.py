@@ -171,6 +171,37 @@ def test_fuzzy_match():
     assert gcp.next_free_gc_name_column(players[0]) == 'gc_name_full_2'
 
 
+BLANK_PITCHER = """Top 2nd - Visitors
+Strikeout
+3 Outs
+Strike 1 looking, Strike 2 looking, Strike 3 looking.
+#5 strikes out looking, pitching.
+Walk
+Ball 1, Ball 2, Ball 3, Ball 4.
+#4 walks, pitching.
+Bottom 1st - Devon Prep Varsity Tide
+Strikeout
+3 Outs
+Strike 1 looking, Strike 2 looking, Strike 3 looking.
+A Smith strikes out looking, #12 pitching.
+Top 1st - Visitors
+Ground Out
+3 Outs
+Lineup changed: C Brown in at pitcher, In play.
+#9 grounds out to first baseman A Smith."""
+
+
+def test_blank_pitcher_and_override_fill_forward():
+    game = gcp.parse_gc_text(BLANK_PITCHER)
+    pas, *_ = gcp.build_plate_appearances(game, 'DVNP')
+    assert [p['pitcher_name'] for p in pas] == ['C Brown', '#12', None, None]
+    assert any("didn't name the pitcher" in w for w in game.warnings)
+    gcp.apply_pitcher_overrides(pas, {2: 'D Gray'})
+    assert [p['pitcher_name'] for p in pas] == ['C Brown', '#12', 'D Gray', 'D Gray']
+    gcp.build_pitch_events(pas)
+    assert {e['pitcher_name'] for e in pas[3]['events']} == {'D Gray'}
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
