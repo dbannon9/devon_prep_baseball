@@ -48,6 +48,7 @@ RESULT_LIKE_RE = re.compile(r"^[A-Z][A-Za-z']*(?: [A-Z0-9][A-Za-z']*){0,3}$")
 # Batter name = everything before the first lowercase verb ("strikes", "walks",
 # "singles", "is hit by pitch", "grounds into", "out due to", ...).
 BATTER_RE = re.compile(r'^(#\d+|[A-Z#][^,]*?)\s+(?=[a-z])')
+BLANK_PITCHING_RE = re.compile(r'(?:^|, )pitching\b')
 PITCHING_RE = re.compile(r'(?:^|, )([^,]+?) pitching\b')
 # "Lineup changed: L Jung in at pitcher" / "B Doyle in for pitcher L Jung"
 NEW_PITCHER_RES = [
@@ -124,8 +125,8 @@ def parse_blocks(text):
             elif RESULT_LIKE_RE.match(line):
                 game.warnings.append(f"{h['half']} {h['num']}: treated unknown line {line!r} as a play result; add it to GC_PA_RESULTS if that's right.")
                 plays_raw.append([line])
-            elif AT_BAT_RE.search(line) and not plays_raw:
-                continue  # "C Leckman at bat": in-progress PA at the end of the export
+            elif not plays_raw and (AT_BAT_RE.search(line) or _is_pitch_sequence(line)):
+                continue  # "C Leckman at bat" + its pitches: in-progress PA at the end of the export
             elif plays_raw:
                 plays_raw[-1].append(line)
             else:
@@ -169,6 +170,28 @@ def parse_blocks(text):
         if p.batting_team not in game.team_names:
             game.team_names.append(p.batting_team)
     return game
+
+
+def apply_pitcher_overrides(pas, overrides):
+    """Set the pitcher on PAs the coach edited ({pa index: name}).
+
+    Each edit also fills forward to later PAs against the same team until GC
+    names a pitcher again, so fixing the first PA of a stint fixes the stint.
+    """
+    for idx in sorted(overrides):
+        name = (overrides[idx] or '').strip()
+        if not name or not 0 <= idx < len(pas):
+            continue
+        half = pas[idx]['half']
+        pas[idx]['pitcher_name'] = name
+        for pa in pas[idx + 1:]:
+            if pa['half'] != half:
+                continue
+            if pa['pitcher_named'] or pa.get('pitcher_overridden'):
+                break
+            pa['pitcher_name'] = name
+        pas[idx]['pitcher_overridden'] = True
+    return pas
 
 
 def batter_name(description):
@@ -246,11 +269,18 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
             outs = 0
             last_half = half_key
 
-        for name in _pitchers_from_sequence(p.pitch_sequence):
+        seq_changes = _pitchers_from_sequence(p.pitch_sequence)
+        for name in seq_changes:
             pitcher[p.half] = name
         named = _pitcher_from_description(p.description)
         if named:
             pitcher[p.half] = named
+        elif p.description and BLANK_PITCHING_RE.search(p.description):
+            # "Alex Hannah walks, pitching." - GC has no name or number for this
+            # pitcher, so it's someone new. Leave it unknown for the coach to set.
+            if pitcher[p.half] is not None:
+                game.warnings.append(f"{p.inning}: GC didn't name the pitcher; set it in the plate appearance table.")
+            pitcher[p.half] = None
 
         dev_before, oth_before, outs_before = devon_score, other_score, outs
         if p.score_line:
@@ -275,6 +305,7 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
             'is_pa': p.result not in NON_PA_RESULTS,
             'batter_name': batter_name(p.description) if p.result not in NON_PA_RESULTS else None,
             'pitcher_name': pitcher[p.half],
+            'pitcher_named': bool(seq_changes or named),
             'outs_before': outs_before,
             'outs_after': outs,
             'devon_score_before': dev_before,

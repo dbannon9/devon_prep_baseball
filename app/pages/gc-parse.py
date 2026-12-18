@@ -62,6 +62,18 @@ pas, is_devon_home, devon_final, other_final = gcp.build_plate_appearances(
     game, dp_team_abbrev.strip(), devon_team_match=devon_header_name
 )
 
+# Pitcher fixes typed into the plate appearance table below. Read them up front so
+# linking, handedness and the pitch rows all use the corrected pitcher.
+pitcher_edits = {
+    int(i): row.get('set_pitcher')
+    for i, row in st.session_state.get('pa_table', {}).get('edited_rows', {}).items()
+    if row.get('set_pitcher')
+}
+gcp.apply_pitcher_overrides(pas, pitcher_edits)
+unknown_pitcher_innings = {pa['inning'] for pa in pas if pa['pitcher_name'] is None}
+game.warnings = [w for w in game.warnings
+                 if "didn't name the pitcher" not in w or w.split(':')[0] in unknown_pitcher_innings]
+
 with other_col:
     venue = st.text_input("Venue", value='Devon Prep' if is_devon_home else other_team_name)
 
@@ -164,12 +176,18 @@ preview = pd.DataFrame(pas)
 preview['batter'] = preview['batter_id'].map(names).fillna(preview['batter_name'])
 preview['pitcher'] = preview['pitcher_id'].map(names).fillna(preview['pitcher_name'])
 preview['score'] = (preview['devon_score_after'].astype(str) + '-' + preview['other_score_after'].astype(str))
-st.dataframe(
-    preview[['inning', 'batter', 'batter_handedness', 'pitcher', 'pitcher_handedness', 'result',
+preview['set_pitcher'] = None
+st.caption("Wrong or missing pitcher? Type the right one in **Set pitcher**. It also applies to the "
+           "following PAs against that team until GameChanger names a pitcher again.")
+st.data_editor(
+    preview[['inning', 'batter', 'batter_handedness', 'pitcher', 'set_pitcher', 'pitcher_handedness', 'result',
              'outs_before', 'outs_after', 'score', 'balls', 'strikes', 'pitches', 'contact_type',
              'fielder', 'is_pa', 'pitch_sequence', 'description']],
+    column_config={'set_pitcher': st.column_config.TextColumn("Set pitcher", help="GC-style name, e.g. 'Brady Doyle' or '#12'")},
+    disabled=[c for c in preview.columns if c != 'set_pitcher'],
     hide_index=True,
     width='stretch',
+    key='pa_table',
 )
 
 with st.expander("Pitch-by-pitch"):
