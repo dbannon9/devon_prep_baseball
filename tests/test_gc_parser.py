@@ -139,8 +139,36 @@ def test_pitch_events_count_and_runners():
     assert (last['runner_1b_before'], last['runner_1b_after'], last['runs_scored']) == ('#8', '#5', 1)
     hr = pas[3]
     assert hr['events'][-1]['runs_scored'] == 1 and hr['events'][-1]['runner_1b_after'] is None
+    gcp.attach_event_player_ids(pas, gcp.build_name_lookup(PLAYERS, roster='Varsity'))
+    assert (last['bases_before'], last['bases_after']) == ('1--', '1--')
+    assert pas[1]['events'][0]['batter_id'] == 2 and pas[0]['events'][0]['pitcher_id'] == 3
+    assert pas[0]['events'][0]['runner_1b_after_id'] is None  # opponent runners never get ids
     rows = gcp.to_pitch_rows(single, plate_appearance_id=7)
     assert rows[0]['plate_appearance_id'] == 7 and set(rows[0]) == {'plate_appearance_id', *gcp.PITCH_TABLE_COLUMNS}
+
+
+def test_mid_pa_pitching_change():
+    _, pas, *_ = parse()
+    gcp.build_pitch_events(pas)
+    walk = pas[7]  # "B Jones in for pitcher C Brown" before the first pitch
+    assert [e['pitcher_name'] for e in walk['events']] == ['B Jones'] * 5
+
+
+def test_fuzzy_match():
+    players = [
+        {'id': 1, 'first_name': 'John', 'last_name': 'Doogan', 'roster': 'Varsity', 'gc_name_full_1': 'John Doogan'},
+        {'id': 2, 'first_name': 'Brady', 'last_name': 'Doyle', 'roster': 'Varsity'},
+        {'id': 3, 'first_name': 'Bill', 'last_name': 'Doyle', 'roster': 'Junior Varsity'},
+        {'id': 4, 'first_name': 'Colin', 'last_name': 'Leckman', 'roster': 'Varsity'},
+    ]
+    m = gcp.fuzzy_match_names(['John Doogan', 'Jon Doogan', 'B Doyle', 'B Dolye', 'Colin Leckmann', '#4'], players, roster='Varsity')
+    assert (m['John Doogan']['score'], m['John Doogan']['player_id']) == (1.0, 1)
+    assert m['Jon Doogan']['auto'] and m['Jon Doogan']['player_id'] == 1
+    assert m['B Doyle']['player_id'] == 2                 # roster beats the JV Doyle
+    assert not m['B Dolye']['auto'] and m['B Dolye']['suggestions'][0][0] == 2
+    assert m['Colin Leckmann']['player_id'] == 4
+    assert m['#4']['player_id'] is None
+    assert gcp.next_free_gc_name_column(players[0]) == 'gc_name_full_2'
 
 
 if __name__ == '__main__':

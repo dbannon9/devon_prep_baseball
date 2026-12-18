@@ -349,6 +349,88 @@ def build_name_lookup(player_rows, roster=None):
     return lookup
 
 
+AUTO_LINK_THRESHOLD = 0.90
+
+
+def _player_aliases(row):
+    first, last = (row.get('first_name') or '').strip(), (row.get('last_name') or '').strip()
+    aliases = set()
+    if first and last:
+        aliases |= {f'{first} {last}', f'{first[0]} {last}'}
+    for col in GC_NAME_COLS:
+        raw = row.get(col)
+        if raw and isinstance(raw, str):
+            aliases.add(raw.strip())
+            m = re.match(r'^(.*?),\s*#\d+$', raw.strip())
+            if m:
+                aliases.add(m.group(1).strip())
+    return {a.lower() for a in aliases if a}
+
+
+def _player_label(row):
+    return f"{row.get('first_name', '')} {row.get('last_name', '')} ({row.get('roster') or 'no roster'})".strip()
+
+
+def fuzzy_match_names(names, player_rows, roster=None, threshold=AUTO_LINK_THRESHOLD, top_n=5):
+    """Match GC names to players.
+
+    Returns {gc_name: {'player_id', 'score', 'auto', 'suggestions'}} where
+    suggestions is [(player_id, label, score), ...] best first. A name is
+    auto-linked when its best score is >= threshold and clearly beats the
+    runner-up; otherwise player_id is None and the coach picks.
+    Players off the selected roster are scored 5 points lower.
+    """
+    from difflib import SequenceMatcher
+
+    rows = [r for r in player_rows if r.get('id') is not None]
+    exact = build_name_lookup(rows, roster=roster)
+    out = {}
+    for name in names:
+        if not name:
+            continue
+        hit = exact.get(name.lower())
+        scored = []
+        for row in rows:
+            best = max((SequenceMatcher(None, name.lower(), a).ratio() for a in _player_aliases(row)), default=0)
+            if roster and row.get('roster') != roster:
+                best -= 0.05
+            scored.append((row['id'], _player_label(row), round(max(best, 0), 3)))
+        scored.sort(key=lambda t: -t[2])
+        if hit:
+            out[name] = {'player_id': hit['id'], 'score': 1.0, 'auto': True, 'suggestions': scored[:top_n]}
+            continue
+        top = scored[0] if scored else (None, None, 0)
+        runner_up = scored[1][2] if len(scored) > 1 else 0
+        auto = top[2] >= threshold and top[2] - runner_up >= 0.03
+        out[name] = {'player_id': top[0] if auto else None, 'score': top[2], 'auto': auto, 'suggestions': scored[:top_n]}
+    return out
+
+
+def lookup_with_links(player_rows, roster, links):
+    """Exact GC-name lookup plus {gc_name: player_id} links chosen by fuzzy match or the coach."""
+    lookup = build_name_lookup(player_rows, roster=roster)
+    by_id = {r['id']: r for r in player_rows}
+    for name, pid in links.items():
+        if name and pid in by_id:
+            lookup[name.lower()] = by_id[pid]
+    return lookup
+
+
+def next_free_gc_name_column(row):
+    """First empty gc_name_full_*/gc_name_initial_* column, to remember a confirmed link."""
+    for col in GC_NAME_COLS[3:] + GC_NAME_COLS[:3]:
+        if not row.get(col):
+            return col
+    return None
+
+
+def devon_names(pas):
+    """GC names on Devon's side: batters when Devon bats, pitchers when Devon fields."""
+    names = [pa['batter_name'] for pa in pas if pa['devon_batting'] and pa['batter_name']]
+    names += [pa['pitcher_name'] for pa in pas if pa['devon_batting'] is False and pa['pitcher_name']]
+    return list(dict.fromkeys(names))
+
+
 def _hand(value):
     if not value or not isinstance(value, str):
         return None
@@ -508,6 +590,7 @@ def build_pitch_events(pas):
     """
     warnings = []
     bases, last_half = Bases(), None
+    mound = {'Top': None, 'Bottom': None}   # pitcher at the end of the previous PA, per fielding side
     for pa in pas:
         key = (pa['inning'])
         if key != last_half:
@@ -516,6 +599,8 @@ def build_pitch_events(pas):
         bases.outs = pa['outs_before']
         balls = strikes = 0
         events = []
+        changes_mid_pa = bool(_pitchers_from_sequence(pa['pitch_sequence']))
+        pitcher_now = (mound[pa['half']] or pa['pitcher_name']) if changes_mid_pa else pa['pitcher_name']
 
         def add(is_pitch, description, result=None, after_hook=None):
             nonlocal balls, strikes
@@ -531,6 +616,8 @@ def build_pitch_events(pas):
                 after_hook()
             events.append({
                 'event_index': len(events) + 1,
+                'batter_name': pa['batter_name'],
+                'pitcher_name': pitcher_now,
                 'is_pitch': is_pitch,
                 'pitch_result': result,
                 'description': description,
@@ -550,6 +637,9 @@ def build_pitch_events(pas):
                     if int(gc_num.group(2)) != expected:
                         warnings.append(f"{pa['inning']}, {pa['batter_name']}: count drifted at '{token}' (tracked {balls}-{strikes}).")
             else:
+                new_pitchers = _pitchers_from_sequence(token)
+                if new_pitchers:
+                    pitcher_now = new_pitchers[-1]
                 matched = []
                 add(False, token, None, after_hook=lambda t=token: matched.append(bases.apply_clause(t)))
                 if not matched[0] and not KNOWN_ACTION_RE.search(token) and len(events) > 1:
@@ -593,21 +683,43 @@ def build_pitch_events(pas):
             warnings.append(f"{pa['inning']}, {pa['batter_name']}: tracked {bases.runs} run(s) but the score changed by {bat_after - bat_before}.")
         pa['events'] = events
         pa['runs_on_play'] = bases.runs
+        mound[pa['half']] = pa['pitcher_name']
         if bases.outs >= 3:
             bases.on = {1: None, 2: None, 3: None}
     return warnings
 
 
+def attach_event_player_ids(pas, lookup):
+    """Player ids on each event for Devon's side: batter and runners when Devon bats, pitcher when Devon fields."""
+    def pid(name):
+        row = lookup.get((name or '').lower())
+        return row['id'] if row else None
+
+    for pa in pas:
+        for e in pa.get('events', []):
+            devon_bat = pa['devon_batting']
+            e['batter_id'] = pid(e['batter_name']) if devon_bat else None
+            e['pitcher_id'] = pid(e['pitcher_name']) if devon_bat is False else None
+            for when in ('before', 'after'):
+                # Occupancy for both teams, e.g. '1-3' = runners on 1st and 3rd, '---' = empty
+                e[f'bases_{when}'] = ''.join(str(b) if e[f'runner_{b}b_{when}'] else '-' for b in (1, 2, 3))
+                for b in (1, 2, 3):
+                    e[f'runner_{b}b_{when}_id'] = pid(e[f'runner_{b}b_{when}']) if devon_bat else None
+    return pas
+
+
 PITCH_TABLE_COLUMNS = [
+    'batter_id', 'pitcher_id',
+    'runner_1b_before_id', 'runner_2b_before_id', 'runner_3b_before_id',
+    'runner_1b_after_id', 'runner_2b_after_id', 'runner_3b_after_id',
     'event_index', 'is_pitch', 'pitch_result', 'description',
     'balls_before', 'strikes_before', 'balls_after', 'strikes_after', 'outs_before', 'outs_after',
-    'runner_1b_before', 'runner_2b_before', 'runner_3b_before',
-    'runner_1b_after', 'runner_2b_after', 'runner_3b_after', 'runs_scored',
+    'bases_before', 'bases_after', 'runs_scored',
 ]
 
 
 def to_pitch_rows(pa, plate_appearance_id):
-    return [{'plate_appearance_id': plate_appearance_id, **{c: e[c] for c in PITCH_TABLE_COLUMNS}} for e in pa['events']]
+    return [{'plate_appearance_id': plate_appearance_id, **{c: e.get(c) for c in PITCH_TABLE_COLUMNS}} for e in pa['events']]
 
 
 def parse_gc_text(text):

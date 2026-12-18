@@ -61,12 +61,63 @@ with other_col:
 pas, is_devon_home, devon_final, other_final = gcp.build_plate_appearances(
     game, dp_team_abbrev.strip(), devon_team_match=devon_header_name
 )
-lookup = gcp.build_name_lookup(players, roster=dp_team_name)
-gcp.attach_player_ids(pas, lookup)
-game.warnings.extend(gcp.build_pitch_events(pas))
 
 with other_col:
     venue = st.text_input("Venue", value='Devon Prep' if is_devon_home else other_team_name)
+
+#%% Link Devon names to the players table
+
+NOT_OURS = "— Not one of our players —"
+player_labels = {f"{p['first_name']} {p['last_name']} ({p.get('roster') or 'no roster'}) · id {p['id']}": p['id'] for p in players}
+label_for = {pid: label for label, pid in player_labels.items()}
+roster_first = sorted(player_labels, key=lambda l: (f"({dp_team_name})" not in l, l))
+
+matches = gcp.fuzzy_match_names(gcp.devon_names(pas), players, roster=dp_team_name)
+to_review = {n: m for n, m in matches.items() if m['score'] < 1.0}   # exact GC-name hits need nothing
+needs_pick = [n for n, m in to_review.items() if not m['auto']]
+
+links = {n: m['player_id'] for n, m in matches.items() if m['auto']}
+remember = {}
+if to_review:
+    with st.expander(f"Link Devon players ({len(needs_pick)} need you, {len(to_review) - len(needs_pick)} auto-linked)", expanded=bool(needs_pick)):
+        st.caption(
+            f"Names at {gcp.AUTO_LINK_THRESHOLD:.0%}+ similarity are linked automatically; check them anyway. "
+            "Pick a player for the rest, or mark them as not ours. "
+            "'Remember' saves the GC name onto the player so it matches exactly next time."
+        )
+        link_df = pd.DataFrame([{
+            'gc_name': n,
+            'best_guess': f"{m['suggestions'][0][1]} ({m['suggestions'][0][2]:.0%})" if m['suggestions'] else '',
+            'link_to': label_for.get(m['player_id']) if m['auto'] else None,
+            'remember': True,
+        } for n, m in sorted(to_review.items(), key=lambda kv: kv[1]['auto'])])
+        edited = st.data_editor(
+            link_df,
+            column_config={
+                'gc_name': st.column_config.TextColumn("GC name", disabled=True),
+                'best_guess': st.column_config.TextColumn("Best guess", disabled=True),
+                'link_to': st.column_config.SelectboxColumn("Link to", options=[NOT_OURS] + roster_first, width='large'),
+                'remember': st.column_config.CheckboxColumn("Remember"),
+            },
+            hide_index=True, key='devon_links', width='stretch',
+        )
+    for row in edited.itertuples():
+        if row.link_to == NOT_OURS:
+            links[row.gc_name] = None
+        elif row.link_to in player_labels:
+            links[row.gc_name] = player_labels[row.link_to]
+            if row.remember:
+                remember[row.gc_name] = player_labels[row.link_to]
+        else:
+            links.pop(row.gc_name, None)
+unlinked = [n for n in to_review if n not in links]
+if unlinked:
+    st.warning("Link or mark these names before saving: " + ", ".join(unlinked))
+
+lookup = gcp.lookup_with_links(players, dp_team_name, {n: pid for n, pid in links.items() if pid})
+gcp.attach_player_ids(pas, lookup)
+game.warnings.extend(gcp.build_pitch_events(pas))
+gcp.attach_event_player_ids(pas, lookup)
 
 #%% Opponent handedness (opponents aren't in the players table)
 
@@ -108,18 +159,6 @@ m4.metric("Devon is", "Home" if is_devon_home else "Away")
 for w in game.warnings:
     st.warning(w)
 
-# Devon players GC named that we couldn't match to the players table
-unmatched = sorted({
-    pa['batter_name'] for pa in pas if pa['devon_batting'] and pa['is_pa'] and pa['batter_name'] and pa['batter_id'] is None
-} | {
-    pa['pitcher_name'] for pa in pas if not pa['devon_batting'] and pa['pitcher_name'] and pa['pitcher_id'] is None
-})
-if unmatched:
-    st.warning(
-        "These Devon names didn't match a player (add them to a gc_name_* column on the player, "
-        "then reload): " + ", ".join(unmatched)
-    )
-
 names = {p['id']: f"{p['first_name']} {p['last_name']}" for p in players}
 preview = pd.DataFrame(pas)
 preview['batter'] = preview['batter_id'].map(names).fillna(preview['batter_name'])
@@ -148,7 +187,7 @@ duplicate = (
 if duplicate:
     st.error(f"A game vs {other_team_name} on {game_date} is already saved. Delete it first if you want to reload it.")
 
-if st.button("Save Game", type="primary", disabled=duplicate or not other_team_name):
+if st.button("Save Game", type="primary", disabled=duplicate or not other_team_name or bool(unlinked)):
     new_game = {
         'date': game_date.isoformat(),
         'is_devon_home': is_devon_home,
@@ -168,5 +207,16 @@ if st.button("Save Game", type="primary", disabled=duplicate or not other_team_n
         db.client.table("games").delete().eq('id', game_id).execute()
         st.error(f"Saving failed, so the game was not saved: {e}")
         st.stop()
+    # Remember confirmed links so the same GC name matches exactly next time
+    by_id = {p['id']: p for p in players}
+    remembered = []
+    for gc_name, pid in remember.items():
+        col = gcp.next_free_gc_name_column(by_id[pid])
+        if col:
+            db.client.table("players").update({col: gc_name}).eq('id', pid).execute()
+            by_id[pid][col] = gc_name
+            remembered.append(gc_name)
+    if remembered:
+        st.info("Saved GC names onto players: " + ", ".join(remembered))
     n_pa = sum(pa['is_pa'] for pa in pas)
     st.success(f"Saved game {game_id}: {n_pa} plate appearances and {len(pitch_rows)} pitch events.")
