@@ -75,42 +75,52 @@ with st.sidebar:
         if st.button("Log out"):
             st.logout()
 
-if st.user.is_logged_in:
+# Pages shown in place of the real app when someone can't use it yet.
+# Every run must call st.navigation; otherwise Streamlit falls back to
+# listing everything in the pages/ folder in the sidebar (by file name).
+def login_required_page():
+    st.write("Please log in to continue.")
+
+def no_access_page():
+    st.write("You do not have access to this app. Please contact your coach.")
+
+if not st.user.is_logged_in:
+    nav = st.navigation([st.Page(login_required_page, title="Log In")], position="hidden")
+elif not users['email'].isin([st.user.email]).any():
+    nav = st.navigation([st.Page(no_access_page, title="No Access")], position="hidden")
+else:
     current_user_email = st.user.email
-    if not users['email'].isin([st.user.email]).any():
-        st.write("You do not have access to this app. Please contact your coach.")
+    current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc[0]
+    if current_user_type == "Player":
+        #%% page definitions
+        player_page = st.Page("pages/player-page.py",title="Player Summary",icon=":material/bar_chart:")
+        glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
+        nav = st.navigation([
+            player_page,
+            glossary
+        ])
     else:
-        current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc[0]
-        if current_user_type == "Player":
-            #%% page definitions
-            player_page = st.Page("pages/player-page.py",title="Player Summary",icon=":material/bar_chart:")
-            glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
-            nav = st.navigation([
-                player_page,
-                glossary
-            ])
-        else:
-            roster = st.Page("pages/roster-page.py",title="Home",icon=":material/tsunami:")
-            team_leaderboards = st.Page("pages/team-leaderboards.py",title="Leaderboards",icon=":material/social_leaderboard:")
-            player_page = st.Page("pages/player-page.py",title="Player Summary",icon=":material/bar_chart:")
-            goals = st.Page("pages/goals.py",title="Goals",icon=":material/mountain_flag:")
-            plate_discipline_tracking = st.Page("pages/plate-discipline-tracking.py",title="Plate Discipline Tracking",icon=":material/background_dot_small:")
-            dk_sessions = st.Page("pages/dk-tracking.py",title="DK Session Tracking",icon=":material/diamond:")
-            data_input = st.Page("pages/data-input.py",title="Data Upload",icon=":material/upload:")
-            video_upload = st.Page("pages/video-upload-testing.py",title="Video Upload",icon=":material/videocam:")
-            glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
-            gc_parser = st.Page("pages/gc-parse.py",title="GC Data Load",icon=":material/g_mobiledata_badge:")
-            nav = st.navigation([
-                roster,
-                team_leaderboards,
-                player_page,
-                goals,
-                plate_discipline_tracking,
-                dk_sessions,
-                data_input,
-                video_upload,
-                glossary,
-                gc_parser
-            ])
-            nav.run()
-else: ""
+        roster = st.Page("pages/roster-page.py",title="Home",icon=":material/tsunami:")
+        team_leaderboards = st.Page("pages/team-leaderboards.py",title="Leaderboards",icon=":material/social_leaderboard:")
+        player_page = st.Page("pages/player-page.py",title="Player Summary",icon=":material/bar_chart:")
+        goals = st.Page("pages/goals.py",title="Goals",icon=":material/mountain_flag:")
+        plate_discipline_tracking = st.Page("pages/plate-discipline-tracking.py",title="Plate Discipline Tracking",icon=":material/background_dot_small:")
+        dk_sessions = st.Page("pages/dk-tracking.py",title="DK Session Tracking",icon=":material/diamond:")
+        data_input = st.Page("pages/data-input.py",title="Data Upload",icon=":material/upload:")
+        video_upload = st.Page("pages/video-upload-testing.py",title="Video Upload",icon=":material/videocam:")
+        glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
+        gc_parser = st.Page("pages/gc-parse.py",title="GC Data Load",icon=":material/g_mobiledata_badge:")
+        nav = st.navigation([
+            roster,
+            team_leaderboards,
+            player_page,
+            goals,
+            plate_discipline_tracking,
+            dk_sessions,
+            data_input,
+            video_upload,
+            glossary,
+            gc_parser
+        ])
+
+nav.run()
