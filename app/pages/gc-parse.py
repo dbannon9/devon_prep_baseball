@@ -36,6 +36,36 @@ raw_text = txtfile.getvalue().decode("utf-8", errors="replace") if txtfile is no
 if not raw_text.strip():
     st.stop()
 
+# --- Edits live in our own session_state stores, not in the editor widgets ---
+# A st.data_editor resets its edits whenever the table it's given changes, and
+# every edit here changes some table (a new pitcher shows up in the handedness
+# list, linked names change, ...). So each editor writes its edits into a dict
+# keyed by a stable row id, and every table is rebuilt from those dicts.
+import hashlib
+
+text_id = hashlib.md5(raw_text.encode()).hexdigest()
+if st.session_state.get('gc_text_id') != text_id:   # new file: start fresh
+    st.session_state['gc_text_id'] = text_id
+    for k in ('pitcher_overrides', 'link_edits', 'opp_bat_hands', 'opp_throw_hands'):
+        st.session_state[k] = {}
+
+
+def persistent_editor(df, key, store_key, id_col, value_cols, **kwargs):
+    """data_editor whose edits to `value_cols` are kept in st.session_state[store_key][row id]."""
+    store = st.session_state[store_key]
+    df = df.copy()
+    for col in value_cols:
+        df[col] = [store.get(rid, {}).get(col, df.at[i, col]) for i, rid in zip(df.index, df[id_col])]
+    ids = list(df[id_col])
+
+    def save_edits():
+        for pos, changes in st.session_state[key].get('edited_rows', {}).items():
+            row = store.setdefault(ids[int(pos)], {})
+            row.update({c: v for c, v in changes.items() if c in value_cols})
+
+    return st.data_editor(df, key=key, on_change=save_edits, hide_index=True, **kwargs)
+
+
 game = gcp.parse_gc_text(raw_text)
 if not game.plays:
     st.error("Couldn't find any innings in that text. It should contain lines like 'Top 1st - Team Name'.")
@@ -64,11 +94,7 @@ pas, is_devon_home, devon_final, other_final = gcp.build_plate_appearances(
 
 # Pitcher fixes typed into the plate appearance table below. Read them up front so
 # linking, handedness and the pitch rows all use the corrected pitcher.
-pitcher_edits = {
-    int(i): row.get('set_pitcher')
-    for i, row in st.session_state.get('pa_table', {}).get('edited_rows', {}).items()
-    if row.get('set_pitcher')
-}
+pitcher_edits = {i: v.get('set_pitcher') for i, v in st.session_state['pitcher_overrides'].items() if v.get('set_pitcher')}
 gcp.apply_pitcher_overrides(pas, pitcher_edits)
 unknown_pitcher_innings = {pa['inning'] for pa in pas if pa['pitcher_name'] is None}
 game.warnings = [w for w in game.warnings
@@ -103,15 +129,15 @@ if to_review:
             'link_to': label_for.get(m['player_id']) if m['auto'] else None,
             'remember': True,
         } for n, m in sorted(to_review.items(), key=lambda kv: kv[1]['auto'])])
-        edited = st.data_editor(
-            link_df,
+        edited = persistent_editor(
+            link_df, 'devon_links', 'link_edits', 'gc_name', ['link_to', 'remember'],
             column_config={
                 'gc_name': st.column_config.TextColumn("GC name", disabled=True),
                 'best_guess': st.column_config.TextColumn("Best guess", disabled=True),
                 'link_to': st.column_config.SelectboxColumn("Link to", options=[NOT_OURS] + roster_first, width='large'),
                 'remember': st.column_config.CheckboxColumn("Remember"),
             },
-            hide_index=True, key='devon_links', width='stretch',
+            width='stretch',
         )
     for row in edited.itertuples():
         if row.link_to == NOT_OURS:
@@ -140,18 +166,18 @@ with st.expander(f"Opponent handedness ({len(opp_batters)} batters, {len(opp_pit
     hand_options = [None, 'R', 'L', 'S']
     b_col, p_col = st.columns(2)
     with b_col:
-        opp_b = st.data_editor(
+        opp_b = persistent_editor(
             pd.DataFrame({'batter': opp_batters, 'bats': [None] * len(opp_batters)}),
+            'opp_batters', 'opp_bat_hands', 'batter', ['bats'],
             column_config={'batter': st.column_config.TextColumn(disabled=True),
                            'bats': st.column_config.SelectboxColumn(options=hand_options)},
-            hide_index=True, key='opp_batters',
         )
     with p_col:
-        opp_p = st.data_editor(
+        opp_p = persistent_editor(
             pd.DataFrame({'pitcher': opp_pitchers, 'throws': [None] * len(opp_pitchers)}),
+            'opp_pitchers', 'opp_throw_hands', 'pitcher', ['throws'],
             column_config={'pitcher': st.column_config.TextColumn(disabled=True),
                            'throws': st.column_config.SelectboxColumn(options=hand_options[:3])},
-            hide_index=True, key='opp_pitchers',
         )
 gcp.apply_opponent_hands(
     pas,
@@ -177,17 +203,18 @@ preview['batter'] = preview['batter_id'].map(names).fillna(preview['batter_name'
 preview['pitcher'] = preview['pitcher_id'].map(names).fillna(preview['pitcher_name'])
 preview['score'] = (preview['devon_score_after'].astype(str) + '-' + preview['other_score_after'].astype(str))
 preview['set_pitcher'] = None
+preview['row'] = range(len(preview))
 st.caption("Wrong or missing pitcher? Type the right one in **Set pitcher**. It also applies to the "
            "following PAs against that team until GameChanger names a pitcher again.")
-st.data_editor(
-    preview[['inning', 'batter', 'batter_handedness', 'pitcher', 'set_pitcher', 'pitcher_handedness', 'result',
-             'outs_before', 'outs_after', 'score', 'balls', 'strikes', 'pitches', 'contact_type',
-             'fielder', 'is_pa', 'pitch_sequence', 'description']],
+shown = ['inning', 'batter', 'batter_handedness', 'pitcher', 'set_pitcher', 'pitcher_handedness', 'result',
+         'outs_before', 'outs_after', 'score', 'balls', 'strikes', 'pitches', 'contact_type',
+         'fielder', 'is_pa', 'pitch_sequence', 'description']
+persistent_editor(
+    preview[shown + ['row']], 'pa_table', 'pitcher_overrides', 'row', ['set_pitcher'],
+    column_order=shown,
     column_config={'set_pitcher': st.column_config.TextColumn("Set pitcher", help="GC-style name, e.g. 'Brady Doyle' or '#12'")},
-    disabled=[c for c in preview.columns if c != 'set_pitcher'],
-    hide_index=True,
+    disabled=[c for c in shown if c != 'set_pitcher'],
     width='stretch',
-    key='pa_table',
 )
 
 with st.expander("Pitch-by-pitch"):
