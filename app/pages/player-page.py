@@ -8,10 +8,9 @@ from datetime import date, time, datetime
 import math
 from decimal import Decimal
 import os
-import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
-from matplotlib.ticker import MultipleLocator
-from matplotlib.patches import Ellipse
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from dateutil.relativedelta import relativedelta
 
 #%% Connect to Supabase
@@ -405,6 +404,37 @@ def prep_rapsodo_pitching_stats():
     return pitch_types_player_rappitch, player_rappitch, pitch_counts, pitch_counts_by_date, pitch_types_by_date, pitch_types_by_date_stats, player_rappitch_clean, pitch_colors
 
 
+#%% Plotly chart styling
+DP_NAVY = "#000e29"
+DP_GOLD = "#f1d71c"
+
+def dp_plotly_layout(fig, x_title, y_title, height):
+    """Apply the Devon Prep dark chart style to a Plotly figure."""
+    fig.update_layout(
+        paper_bgcolor=DP_NAVY,
+        plot_bgcolor=DP_NAVY,
+        font=dict(color="white", size=13),
+        height=height,
+        margin=dict(l=60, r=20, t=30, b=60),
+        hoverlabel=dict(bgcolor=DP_NAVY, bordercolor="white", font=dict(color="white", size=13)),
+        legend=dict(bgcolor=DP_NAVY, bordercolor="white", borderwidth=1, font=dict(color="white")),
+    )
+    axis_style = dict(
+        showgrid=True,
+        gridcolor="rgba(211, 211, 211, 0.35)",
+        griddash="dash",
+        showline=True,
+        linecolor="white",
+        mirror=True,
+        zeroline=False,
+        tickfont=dict(size=12, color="white"),
+        title_font=dict(size=14, color="white"),
+    )
+    fig.update_xaxes(title_text=x_title, **axis_style)
+    fig.update_yaxes(title_text=y_title, **axis_style)
+    return fig
+
+
 #%% Create Hitting and Pitching Tabs
 
 hitting, pitching = st.tabs(["Hitting", "Pitching"])
@@ -488,80 +518,52 @@ with hitting:
 
                 mean_col, std_col, pct_col = metric_map[metric_select]
 
-                fig, ax1 = plt.subplots(figsize=(10, 4))
-                fig.patch.set_facecolor("#000e29")
-                ax1.set_facecolor("#000e29")
+                fig = make_subplots(specs=[[{"secondary_y": True}]])
 
-                # Primary axis: mean + std
-                ax1.plot(
-                    player_date_dk_stats["created_date"], 
-                    player_date_dk_stats[mean_col],
-                    marker="o",
-                    linewidth=2,
-                    color="#f1d71c"
-                )
+                # Primary axis: mean ± std
+                fig.add_trace(go.Scatter(
+                    x=player_date_dk_stats["created_date"],
+                    y=player_date_dk_stats[mean_col],
+                    mode="lines+markers",
+                    name=f"{metric_select} Average",
+                    line=dict(color=DP_GOLD, width=2),
+                    marker=dict(size=8),
+                    error_y=dict(type="data", array=player_date_dk_stats[std_col], color=DP_GOLD, thickness=1.5, width=4),
+                    customdata=np.stack([player_date_dk_stats[std_col], player_date_dk_stats[pct_col]], axis=-1),
+                    hovertemplate=(
+                        "<b>%{x|%b %d, %Y}</b><br>"
+                        f"{metric_select}: " "%{y:.1f} (±%{customdata[0]:.1f})<br>"
+                        "Percentile: %{customdata[1]:.0f}"
+                        "<extra></extra>"
+                    ),
+                ), secondary_y=False)
 
-                # error bars
-                ax1.errorbar(
-                    player_date_dk_stats["created_date"],
-                    player_date_dk_stats[mean_col],
-                    yerr=player_date_dk_stats[std_col],
-                    fmt="o-",
-                    linewidth=2,
-                    capsize=4,
-                    color="#f1d71c",
-                    label=f"{metric_select} Average",
-                )
-                # Set y limits and labels
+                # Secondary axis: percentile % scale
+                fig.add_trace(go.Scatter(
+                    x=player_date_dk_stats["created_date"],
+                    y=player_date_dk_stats[pct_col],
+                    mode="lines+markers",
+                    name=f"{metric_select} Percentile",
+                    line=dict(color="white", width=1.5, dash="dash"),
+                    marker=dict(symbol="square", size=7),
+                    hovertemplate=(
+                        "<b>%{x|%b %d, %Y}</b><br>"
+                        f"{metric_select} Percentile: " "%{y:.0f}"
+                        "<extra></extra>"
+                    ),
+                ), secondary_y=True)
+
+                # Set y limits from class curves
                 curve_row = dk_curves_class[
                     dk_curves_class['metric'] == metric_select.lower().replace(" ", "_")
                 ].iloc[0]
-                y_min = curve_row["p_1"]
-                y_max = curve_row["p_99"]
-                ax1.set_ylim(y_min, y_max)
-                ax1.set_ylabel(f"{metric_select}", color="white", fontsize=14)
-                ax1.tick_params(axis="y", colors="white")
+                dp_plotly_layout(fig, "Date", None, height=420)
+                fig.update_yaxes(title_text=metric_select, range=[curve_row["p_1"], curve_row["p_99"]], secondary_y=False)
+                fig.update_yaxes(title_text="Percentile (%)", range=[1, 99], showgrid=False, secondary_y=True)
+                fig.update_xaxes(tickangle=-45)
+                fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
 
-                # Secondary axis: percentile % scale
-                ax2 = ax1.twinx()
-                ax2.plot(
-                    player_date_dk_stats["created_date"], 
-                    player_date_dk_stats[pct_col],
-                    marker="s",
-                    linestyle="--",
-                    linewidth=1.5,
-                    label=f"{metric_select} Percentile",
-                    color="white"
-                )
-
-                ax2.set_ylim(1, 99)
-                ax2.set_ylabel("Percentile (%)", color="white", fontsize=14)
-                ax2.tick_params(axis="y", colors="white")
-
-                # X axis
-                ax1.set_xlabel("Date", color="white", fontsize=14)
-                ax1.tick_params(axis="x", colors="white", rotation=45)
-
-                # Grid & styling
-                ax1.grid(True, linestyle="--", alpha=0.3)
-
-                for spine in ax1.spines.values():
-                    spine.set_color("white")
-                for spine in ax2.spines.values():
-                    spine.set_color("white")
-
-                # Dark legend
-                lines_1, labels_1 = ax1.get_legend_handles_labels()
-                lines_2, labels_2 = ax2.get_legend_handles_labels()
-                ax1.legend(
-                    lines_1 + lines_2,
-                    labels_1 + labels_2,
-                    facecolor="#000e29", 
-                    edgecolor="white",
-                    labelcolor="white"
-                )
-
-                st.pyplot(fig)
+                st.plotly_chart(fig, theme=None)
         
         #%% Hitting Videos
         with hitting_videos:
@@ -598,70 +600,65 @@ with pitching:
             with plot:
                 st.subheader("Pitch Shapes by Type", divider="yellow")
 
-                # Plot
-                fig, ax = plt.subplots(figsize=(8, 8))
-                fig.patch.set_facecolor("#000e29")
-                ax.set_facecolor("#000e29")
+                fig = go.Figure()
+                theta = np.linspace(0, 2 * np.pi, 100)
 
-                # Scatter plot
-                ax.scatter(
-                    pitch_types_player_rappitch['HB (trajectory)_mean'],
-                    pitch_types_player_rappitch['VB (trajectory)_mean'],
-                    color=pitch_types_player_rappitch['color'],
-                    edgecolor="white",
-                    s=80
-                )
-
-                # Add ellipses for each pitch type
-                for i, row in pitch_types_player_rappitch.iterrows():
+                for _, row in pitch_types_player_rappitch.iterrows():
+                    hb = row['HB (trajectory)_mean']
+                    vb = row['VB (trajectory)_mean']
                     hb_std = row['HB (trajectory)_std']
                     vb_std = row['VB (trajectory)_std']
-                    
-                    ellipse = Ellipse(
-                        (row['HB (trajectory)_mean'], row['VB (trajectory)_mean']),
-                        width=2*hb_std,   # 2*std for ±1σ
-                        height=2*vb_std,
-                        edgecolor=row['color'],
-                        facecolor='none',
-                        linestyle='--',
-                        linewidth=1.5
-                    )
-                    ax.add_patch(ellipse)
 
-                # Add labels for each point
-                for i, row in pitch_types_player_rappitch.iterrows():
-                    ax.text(
-                        row['HB (trajectory)_mean'],
-                        row['VB (trajectory)_mean'],
-                        row['Pitch Type'],
-                        fontsize=11,
-                        ha='right',
-                        color='white',
-                        fontweight='medium'
-                    )
+                    # Dashed ±1σ ellipse for each pitch type
+                    fig.add_trace(go.Scatter(
+                        x=hb + hb_std * np.cos(theta),
+                        y=vb + vb_std * np.sin(theta),
+                        mode="lines",
+                        line=dict(color=row['color'], dash="dash", width=1.5),
+                        hoverinfo="skip",
+                        showlegend=False,
+                    ))
 
-                # Axes limits
-                ax.set_xlim(-30, 30)
-                ax.set_ylim(-30, 30)
+                    # Average point, labeled, with hover details
+                    fig.add_trace(go.Scatter(
+                        x=[hb],
+                        y=[vb],
+                        mode="markers+text",
+                        text=[row['Pitch Type']],
+                        textposition="middle left",
+                        textfont=dict(color="white", size=13),
+                        marker=dict(color=row['color'], size=13, line=dict(color="white", width=1)),
+                        name=row['Pitch Type'],
+                        showlegend=False,
+                        customdata=[[
+                            row['#'],
+                            row['Velocity_mean'],
+                            row['Total Spin_mean'],
+                            row['Spin Efficiency (release)_mean'],
+                            hb_std,
+                            vb_std,
+                        ]],
+                        hovertemplate=(
+                            "<b>%{text}</b><br>"
+                            "Pitches: %{customdata[0]:.0f}<br>"
+                            "Velocity: %{customdata[1]:.1f} mph<br>"
+                            "Spin Rate: %{customdata[2]:.0f} rpm<br>"
+                            "Spin Efficiency: %{customdata[3]:.1f}%<br>"
+                            "H Break: %{x:.1f} in (±%{customdata[4]:.1f})<br>"
+                            "V Break: %{y:.1f} in (±%{customdata[5]:.1f})"
+                            "<extra></extra>"
+                        ),
+                    ))
 
                 # Axes lines
-                ax.axhline(0, color="#f1d71c", linewidth=0.8)
-                ax.axvline(0, color="#f1d71c", linewidth=0.8)
+                fig.add_hline(y=0, line=dict(color=DP_GOLD, width=1), layer="below")
+                fig.add_vline(x=0, line=dict(color=DP_GOLD, width=1), layer="below")
 
-                # Labels
-                ax.set_xlabel('Horizontal Break (in)', color='white', fontsize=14, labelpad=10)
-                ax.set_ylabel('Vertical Break (in)', color='white', fontsize=14, labelpad=10)
+                dp_plotly_layout(fig, "Horizontal Break (in)", "Vertical Break (in)", height=600)
+                fig.update_xaxes(range=[-30, 30], dtick=10)
+                fig.update_yaxes(range=[-30, 30], dtick=10, scaleanchor="x", scaleratio=1)
 
-                # Grid and ticks
-                ax.grid(True, color='lightgray', linestyle='--', linewidth=0.5)
-                ax.tick_params(colors='white', labelsize=12)
-
-                # Set spine colors to white
-                for spine in ax.spines.values():
-                    spine.set_color('white')
-
-                # Display
-                st.pyplot(fig)
+                st.plotly_chart(fig, theme=None)
 
             with table:
                 pitch_types_player_rappitch.rename(columns = {
@@ -709,47 +706,35 @@ with pitching:
                             )
 
                 st.subheader("Release Data by Pitch Type", divider = "yellow")    
-                # Create figure
-                fig_release, ax_release = plt.subplots(figsize=(8, 3))
-                fig_release.patch.set_facecolor("#000e29")
-                ax_release.set_facecolor("#000e29")
+                fig_release = go.Figure()
 
-                # Scatter plot: X = Release Side, Y = Release Height
-                ax_release.scatter(
-                    pitch_types_player_rappitch['Release Side_mean'],
-                    pitch_types_player_rappitch['Release Height_mean'],
-                    color=pitch_types_player_rappitch['color'],
-                    edgecolor="white",
-                    s=80
-                )
-
-                # Axes limits
-                ax_release.set_xlim(-3, 3)
-                ax_release.set_ylim(3, 7)
-                # ax_release.set_aspect('equal', adjustable='box')
-
-                # Horizontal gridlines at whole numbers
-                ax_release.yaxis.set_major_locator(MultipleLocator(1))
+                for _, row in pitch_types_player_rappitch.iterrows():
+                    fig_release.add_trace(go.Scatter(
+                        x=[row['Release Side_mean']],
+                        y=[row['Release Height_mean']],
+                        mode="markers",
+                        marker=dict(color=row['color'], size=13, line=dict(color="white", width=1)),
+                        name=row['Pitch Type'],
+                        showlegend=False,
+                        customdata=[[row['Pitch Type'], row['#'], row['Release Angle_mean']]],
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b><br>"
+                            "Pitches: %{customdata[1]:.0f}<br>"
+                            "Release Side: %{x:.2f} ft<br>"
+                            "Release Height: %{y:.2f} ft<br>"
+                            "Release Angle: %{customdata[2]:.1f}°"
+                            "<extra></extra>"
+                        ),
+                    ))
 
                 # Axis line yellow
-                ax_release.axvline(0, color="#f1d71c", linewidth=0.8)
+                fig_release.add_vline(x=0, line=dict(color=DP_GOLD, width=1), layer="below")
 
-                # Title and Labels
-                # ax_release.set_title('Average Release by Pitch Type', color='white', fontsize=18, fontweight='bold')
-                ax_release.set_xlabel('Release Side (ft)', color='white', fontsize=14, labelpad=10)
-                ax_release.set_ylabel('Release Height (ft)', color='white', fontsize=14, labelpad=10)
+                dp_plotly_layout(fig_release, "Release Side (ft)", "Release Height (ft)", height=300)
+                fig_release.update_xaxes(range=[-3, 3])
+                fig_release.update_yaxes(range=[3, 7], dtick=1)
 
-                # Grid and ticks
-                ax_release.grid(True, color='lightgray', linestyle='--', linewidth=0.5)
-                ax_release.tick_params(colors='white', labelsize=12)
-
-                # Set spine colors to white
-                for spine in ax_release.spines.values():
-                    spine.set_color('white')
-
-
-                # Display in Streamlit
-                st.pyplot(fig_release)
+                st.plotly_chart(fig_release, theme=None)
         #%% Pitching Timelines
         with timelines:
             st.subheader("Pitch Velocity by Date",divider = "yellow")
@@ -767,50 +752,41 @@ with pitching:
                 pitch_types_by_date['Pitch Type'].isin(pitch_filter)
             ]
 
-            # Create figure
-            fig_vel, ax_vel = plt.subplots(figsize=(10, 4))
-            fig_vel.patch.set_facecolor("#000e29")
-            ax_vel.set_facecolor("#000e29")
+            fig_vel = go.Figure()
 
             # Plot per pitch type with colors & ± std error bars
             for pitch in pitch_filter:
                 subset = filtered_data[filtered_data['Pitch Type'] == pitch]
+                if subset.empty:
+                    continue
+                color = subset['color'].iloc[0]
 
-                ax_vel.errorbar(
-                    subset['Date'],
-                    subset['Velocity_mean'],
-                    yerr=subset['Velocity_std'],    # 1 standard deviation
-                    fmt='o-',                       # circle markers + line
-                    markersize=6,
-                    linewidth=2,
-                    label=pitch,
-                    color=subset['color'].iloc[0],  # use mapped color
-                    ecolor=subset['color'].iloc[0], # error bar color
-                    capsize=4,
-                    elinewidth=1.5,
-                    zorder=3
-                )
+                fig_vel.add_trace(go.Scatter(
+                    x=subset['Date'],
+                    y=subset['Velocity_mean'],
+                    mode="lines+markers",
+                    name=pitch,
+                    line=dict(color=color, width=2),
+                    marker=dict(size=8),
+                    error_y=dict(type="data", array=subset['Velocity_std'], color=color, thickness=1.5, width=4),
+                    customdata=np.stack([
+                        subset['Velocity_std'],
+                        subset['#'],
+                        subset['Total Spin_mean'],
+                    ], axis=-1),
+                    hovertemplate=(
+                        f"<b>{pitch}</b> " "· %{x|%b %d, %Y}<br>"
+                        "Velocity: %{y:.1f} mph (±%{customdata[0]:.1f})<br>"
+                        "Pitches: %{customdata[1]:.0f}<br>"
+                        "Spin Rate: %{customdata[2]:.0f} rpm"
+                        "<extra></extra>"
+                    ),
+                ))
 
-            # Axes formatting
-            ax_vel.set_xlim(filtered_data['Date'].min(), filtered_data['Date'].max())
-            ax_vel.set_ylim(60, 95)
+            dp_plotly_layout(fig_vel, "Date", "Velocity (mph)", height=420)
+            fig_vel.update_yaxes(range=[60, 95])
 
-            ax_vel.set_xlabel("Date", color='white', fontsize=14)
-            ax_vel.set_ylabel("Velocity (mph)", color='white', fontsize=14)
-
-            # Grid & ticks
-            ax_vel.grid(True, linestyle='--', alpha=0.3)
-            ax_vel.tick_params(colors='white')
-
-            # Spine styling
-            for spine in ax_vel.spines.values():
-                spine.set_color('white')
-
-            # Legend styling
-            ax_vel.legend(facecolor="#000e29", edgecolor="white", labelcolor="white")
-
-            # Display in Streamlit
-            st.pyplot(fig_vel)
+            st.plotly_chart(fig_vel, theme=None)
         
         #%% Pitching Video
         with pitching_videos:
