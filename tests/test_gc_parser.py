@@ -156,17 +156,17 @@ def test_mid_pa_pitching_change():
 
 def test_fuzzy_match():
     players = [
-        {'id': 1, 'first_name': 'John', 'last_name': 'Doogan', 'roster': 'Varsity', 'gc_name_full_1': 'John Doogan'},
-        {'id': 2, 'first_name': 'Brady', 'last_name': 'Doyle', 'roster': 'Varsity'},
-        {'id': 3, 'first_name': 'Bill', 'last_name': 'Doyle', 'roster': 'Junior Varsity'},
-        {'id': 4, 'first_name': 'Colin', 'last_name': 'Leckman', 'roster': 'Varsity'},
+        {'id': 1, 'first_name': 'Sam', 'last_name': 'Porter', 'roster': 'Varsity', 'gc_name_full_1': 'Sam Porter'},
+        {'id': 2, 'first_name': 'Ben', 'last_name': 'Hale', 'roster': 'Varsity'},
+        {'id': 3, 'first_name': 'Bo', 'last_name': 'Hale', 'roster': 'Junior Varsity'},
+        {'id': 4, 'first_name': 'Max', 'last_name': 'Garrison', 'roster': 'Varsity'},
     ]
-    m = gcp.fuzzy_match_names(['John Doogan', 'Jon Doogan', 'B Doyle', 'B Dolye', 'Colin Leckmann', '#4'], players, roster='Varsity')
-    assert (m['John Doogan']['score'], m['John Doogan']['player_id']) == (1.0, 1)
-    assert m['Jon Doogan']['auto'] and m['Jon Doogan']['player_id'] == 1
-    assert m['B Doyle']['player_id'] == 2                 # roster beats the JV Doyle
-    assert not m['B Dolye']['auto'] and m['B Dolye']['suggestions'][0][0] == 2
-    assert m['Colin Leckmann']['player_id'] == 4
+    m = gcp.fuzzy_match_names(['Sam Porter', 'Sim Porter', 'B Hale', 'B Hlae', 'Max Garrisson', '#4'], players, roster='Varsity')
+    assert (m['Sam Porter']['score'], m['Sam Porter']['player_id']) == (1.0, 1)
+    assert m['Sim Porter']['auto'] and m['Sim Porter']['player_id'] == 1
+    assert m['B Hale']['player_id'] == 2                 # roster beats the JV Hale
+    assert not m['B Hlae']['auto'] and m['B Hlae']['suggestions'][0][0] == 2
+    assert m['Max Garrisson']['player_id'] == 4
     assert m['#4']['player_id'] is None
     assert gcp.next_free_gc_name_column(players[0]) == 'gc_name_full_2'
 

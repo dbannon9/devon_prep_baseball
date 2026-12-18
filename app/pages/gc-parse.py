@@ -218,7 +218,7 @@ shown = ['inning', 'batter', 'batter_handedness', 'pitcher', 'set_pitcher', 'pit
 persistent_editor(
     preview[shown + ['row']], 'pa_table', 'pitcher_overrides', 'row', ['set_pitcher'],
     column_order=shown,
-    column_config={'set_pitcher': st.column_config.TextColumn("Set pitcher", help="GC-style name, e.g. 'Brady Doyle' or '#12'")},
+    column_config={'set_pitcher': st.column_config.TextColumn("Set pitcher", help="GC-style name, e.g. 'A Smith' or '#12'")},
     disabled=[c for c in shown if c != 'set_pitcher'],
     width='stretch',
 )

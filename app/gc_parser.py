@@ -7,7 +7,7 @@ one block per play:
     Single                                   <- result line (gc_pa_results)
     HVRF 1 - DVNP 3 | 1 Out                  <- optional: score and/or outs AFTER the play
     Ball 1, Strike 1 looking, In play.       <- pitch sequence (may hold mid-PA events)
-    C Tesfaye singles on a ground ball ...   <- description
+    A Smith singles on a ground ball ...     <- description
 
 Some blocks are missing lines (a runner out with no pitches, a truncated
 last play), so the parser classifies lines rather than relying on position.
@@ -50,7 +50,7 @@ RESULT_LIKE_RE = re.compile(r"^[A-Z][A-Za-z']*(?: [A-Z0-9][A-Za-z']*){0,3}$")
 BATTER_RE = re.compile(r'^(#\d+|[A-Z#][^,]*?)\s+(?=[a-z])')
 BLANK_PITCHING_RE = re.compile(r'(?:^|, )pitching\b')
 PITCHING_RE = re.compile(r'(?:^|, )([^,]+?) pitching\b')
-# "Lineup changed: L Jung in at pitcher" / "B Doyle in for pitcher L Jung"
+# "Lineup changed: C Brown in at pitcher" / "B Jones in for pitcher C Brown"
 NEW_PITCHER_RES = [
     re.compile(r'(?:^|, |: )([^,:]+?) in at pitcher\b'),
     re.compile(r'(?:^|, |: )([^,:]+?) in for pitcher\b'),
@@ -126,7 +126,7 @@ def parse_blocks(text):
                 game.warnings.append(f"{h['half']} {h['num']}: treated unknown line {line!r} as a play result; add it to GC_PA_RESULTS if that's right.")
                 plays_raw.append([line])
             elif not plays_raw and (AT_BAT_RE.search(line) or _is_pitch_sequence(line)):
-                continue  # "C Leckman at bat" + its pitches: in-progress PA at the end of the export
+                continue  # "A Smith at bat" + its pitches: in-progress PA at the end of the export
             elif plays_raw:
                 plays_raw[-1].append(line)
             else:
@@ -276,7 +276,7 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
         if named:
             pitcher[p.half] = named
         elif p.description and BLANK_PITCHING_RE.search(p.description):
-            # "Alex Hannah walks, pitching." - GC has no name or number for this
+            # "A Smith walks, pitching." - GC has no name or number for this
             # pitcher, so it's someone new. Leave it unknown for the coach to set.
             if pitcher[p.half] is not None:
                 game.warnings.append(f"{p.inning}: GC didn't name the pitcher; set it in the plate appearance table.")
@@ -364,7 +364,7 @@ def build_name_lookup(player_rows, roster=None):
                 continue
             aliases = {raw.strip()}
             m = re.match(r'^(.*?),\s*(#\d+)$', raw.strip())
-            if m:  # "Brady Doyle, #18" -> "Brady Doyle" and "#18"
+            if m:  # "Eli Fox, #7" -> "Eli Fox" and "#7"
                 aliases |= {m.group(1).strip(), m.group(2)}
             for alias in aliases:
                 candidates.setdefault(alias.lower(), {})[row['id']] = row
