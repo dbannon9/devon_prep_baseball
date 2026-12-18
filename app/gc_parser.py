@@ -548,6 +548,9 @@ RUNNER_PATTERNS = [
 ]
 
 
+ANON_RE = re.compile(
+    r'^(?P<verb>scores|steals|advances to|remains at|held up at|caught stealing|out stealing|picked off at|out at)'
+    r'(?: (?P<b>1st|2nd|3rd|home))?\b')
 KNOWN_ACTION_RE = re.compile(r'Lineup changed|Pickoff attempt|in at |in for |Balk|Wild pitch|Passed ball', re.I)
 
 
@@ -581,8 +584,38 @@ class Bases:
             self.place(occupant, base + 1)
         self.on[base] = name
 
+    def _lead_below(self, base):
+        """Highest occupied base below `base` (the runner GC most likely means)."""
+        return next((b for b in (3, 2, 1) if b < base and self.on[b]), None)
+
+    def _apply_unnamed(self, clause):
+        """Runner clause with no name ("scores", "advances to 3rd", "steals 2nd"),
+        which newer GC exports print for opponents. Pick the runner by position."""
+        m = ANON_RE.match(clause)
+        if not m:
+            return False
+        verb, target = m.group('verb'), BASE_NUM.get(m.group('b') or '', 4)
+        if verb in ('remains at', 'held up at'):
+            return True
+        if verb == 'picked off at':
+            frm = target if self.on.get(target) else self._lead_below(4)
+        else:  # scores / advances / steals / caught stealing / out at
+            frm = self._lead_below(target)
+        if frm is None:
+            return True
+        runner, self.on[frm] = self.on[frm], None
+        if verb in ('caught stealing', 'picked off at', 'out at', 'out stealing'):
+            self.outs += 1
+        elif target >= 4:
+            self.runs += 1
+        else:
+            self.on[target] = runner
+        return True
+
     def apply_clause(self, clause):
         """Apply one runner clause. Returns True if it was a runner event."""
+        if clause[:1].islower():
+            return self._apply_unnamed(clause)
         for rx, action in RUNNER_PATTERNS:
             m = rx.match(clause)
             if not m:
@@ -686,8 +719,9 @@ def build_pitch_events(pas):
             for c in clauses:
                 bases.apply_clause(c)
             dest = BATTER_DEST.get(pa['result'])
-            if pa['is_pa'] and dest and pa['batter_name']:
-                bases.place(pa['batter_name'], dest)
+            already_moved = pa['batter_name'] and pa['batter_name'] in bases.on.values()  # "X advances to 2nd on the throw"
+            if pa['is_pa'] and dest and not already_moved:
+                bases.place(pa['batter_name'] or f"unnamed batter {id(pa)}", dest)
             elif pa['is_pa'] and not dest:
                 bases.outs += 1 if pa['outs_after'] > bases.outs else 0
             bases.outs = max(bases.outs, pa['outs_after'])  # GC's printed outs win (double plays etc.)

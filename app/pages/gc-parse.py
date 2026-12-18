@@ -96,9 +96,15 @@ pas, is_devon_home, devon_final, other_final = gcp.build_plate_appearances(
 # linking, handedness and the pitch rows all use the corrected pitcher.
 pitcher_edits = {i: v.get('set_pitcher') for i, v in st.session_state['pitcher_overrides'].items() if v.get('set_pitcher')}
 gcp.apply_pitcher_overrides(pas, pitcher_edits)
-unknown_pitcher_innings = {pa['inning'] for pa in pas if pa['pitcher_name'] is None}
-game.warnings = [w for w in game.warnings
-                 if "didn't name the pitcher" not in w or w.split(':')[0] in unknown_pitcher_innings]
+# GC sometimes prints "walks, pitching." with no name (newer exports do it for every
+# opponent pitcher). One warning listing every inning still missing a pitcher.
+unknown_pitcher_innings = list(dict.fromkeys(pa['inning'] for pa in pas if pa['pitcher_name'] is None))
+game.warnings = [w for w in game.warnings if "didn't name the pitcher" not in w]
+if unknown_pitcher_innings:
+    game.warnings.append(
+        "GameChanger didn't name the pitcher in: " + ", ".join(unknown_pitcher_innings)
+        + ". Set it in the Set pitcher column; one edit fills forward to later PAs."
+    )
 
 with other_col:
     venue = st.text_input("Venue", value='Devon Prep' if is_devon_home else other_team_name)

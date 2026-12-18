@@ -202,6 +202,41 @@ def test_blank_pitcher_and_override_fill_forward():
     assert {e['pitcher_name'] for e in pas[3]['events']} == {'D Gray'}
 
 
+# Newer GC exports leave opponent names out entirely.
+UNNAMED = """Top 1st - Visitors
+Ground Out
+3 Outs
+advances to 3rd on the same pitch, In play.
+grounds out to second baseman A Smith.
+Single
+VIS 1 - DVNP 0
+Ball 1, steals 2nd, In play.
+singles on a line drive to left fielder D Lee, scores.
+Walk
+2 Outs
+Ball 1, Ball 2, Ball 3, Ball 4.
+walks, C Brown pitching.
+Strikeout
+2 Outs
+Ball 1, caught stealing 2nd, catcher B Jones, Strike 1 looking, Strike 2 looking, Strike 3 looking.
+strikes out looking, C Brown pitching.
+Single
+In play.
+singles on a line drive to left fielder D Lee."""
+
+
+def test_unnamed_runners():
+    game = gcp.parse_gc_text(UNNAMED)
+    pas, *_ = gcp.build_plate_appearances(game, 'DVNP')
+    assert gcp.build_pitch_events(pas) == []
+    assert all(pa['batter_name'] is None for pa in pas)
+    bases = lambda e, w: ''.join('x' if e[f'runner_{b}b_{w}'] else '-' for b in (1, 2, 3))
+    ends = [bases(pa['events'][-1], 'after') for pa in pas]
+    # single, caught stealing + K, walk, single (steal 2nd, scores), ground out (runner to 3rd)
+    assert ends == ['x--', '---', 'x--', 'x--', '--x']
+    assert pas[3]['runs_on_play'] == 1
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
