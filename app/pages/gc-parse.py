@@ -9,11 +9,7 @@ from st_supabase_connection import SupabaseConnection
 
 # gc_parser.py lives in app/, one level up from this page
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import importlib
 import gc_parser as gcp
-# Streamlit keeps imported modules in memory across reruns, so after a deploy the
-# page could run new code against an old gc_parser. Reload it every run (it's cheap).
-gcp = importlib.reload(gcp)
 
 #%% Connect to Supabase
 db = st.connection("supabase", type=SupabaseConnection)
