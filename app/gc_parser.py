@@ -400,10 +400,10 @@ PA_TABLE_COLUMNS = [
 def to_db_rows(pas, game_id):
     """Rows for the plate_appearances table, in game order.
 
-    "Runner Out" plays are included so their pitches have a parent row; leave
-    result = 'Runner Out' out of PA/AB counts when aggregating.
+    "Runner Out" plays are included so their pitches have a parent row, with
+    is_plate_appearance = False so PA/AB counts can filter them out.
     """
-    return [{'game_id': game_id, **{c: pa[c] for c in PA_TABLE_COLUMNS}} for pa in pas]
+    return [{'game_id': game_id, 'is_plate_appearance': pa['is_pa'], **{c: pa[c] for c in PA_TABLE_COLUMNS}} for pa in pas]
 
 
 # --- Pitch-by-pitch events and base runners -------------------------------

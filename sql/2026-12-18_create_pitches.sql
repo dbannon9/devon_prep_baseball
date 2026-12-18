@@ -39,3 +39,6 @@ alter table public.plate_appearances
     drop constraint plate_appearances_game_id_fkey,
     add constraint plate_appearances_game_id_fkey
         foreign key (game_id) references public.games(id) on delete cascade;
+
+-- Flag plays that aren't plate appearances (e.g. Runner Out ending the inning).
+alter table public.plate_appearances add column is_plate_appearance boolean not null default true;

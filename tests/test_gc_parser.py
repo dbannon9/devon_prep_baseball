@@ -108,7 +108,8 @@ def test_db_rows_keep_runner_out_with_next_batter():
     rows = gcp.to_db_rows(pas, game_id=99)
     assert len(rows) == 10 and all(r['game_id'] == 99 for r in rows)
     assert rows[-1]['result'] == 'Runner Out' and pas[-1]['batter_name'] is None  # no later Top PA in sample
-    assert set(rows[0]) == {'game_id', *gcp.PA_TABLE_COLUMNS}
+    assert [r['is_plate_appearance'] for r in rows] == [True] * 9 + [False]
+    assert set(rows[0]) == {'game_id', 'is_plate_appearance', *gcp.PA_TABLE_COLUMNS}
 
 
 def test_pitch_counts():
