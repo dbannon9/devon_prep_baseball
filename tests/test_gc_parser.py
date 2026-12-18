@@ -103,10 +103,11 @@ def test_batters_pitchers_and_ids():
     assert pas[4]['batter_id'] == 6  # duplicate "D Lee" resolved by roster
 
 
-def test_db_rows_skip_runner_out():
+def test_db_rows_keep_runner_out_with_next_batter():
     _, pas, *_ = parse()
     rows = gcp.to_db_rows(pas, game_id=99)
-    assert len(rows) == 9 and all(r['game_id'] == 99 for r in rows)
+    assert len(rows) == 10 and all(r['game_id'] == 99 for r in rows)
+    assert rows[-1]['result'] == 'Runner Out' and pas[-1]['batter_name'] is None  # no later Top PA in sample
     assert set(rows[0]) == {'game_id', *gcp.PA_TABLE_COLUMNS}
 
 
@@ -121,6 +122,24 @@ def test_batted_ball_and_opponent_hands():
     assert pas[0]['batter_handedness'] == 'R'   # switch hitter vs lefty C Brown
     assert pas[1]['pitcher_handedness'] == 'L'
     assert pas[1]['batter_handedness'] == 'R'   # Devon switch hitter E Fox vs lefty #12
+
+
+def test_pitch_events_count_and_runners():
+    _, pas, *_ = parse()
+    assert gcp.build_pitch_events(pas) == []
+    so = pas[6]  # #3 strikes out: Strike 1 looking, Foul, Strike 3 swinging
+    assert [(e['pitch_result'], e['strikes_after']) for e in so['events']] == [
+        ('called_strike', 1), ('foul', 2), ('swinging_strike', 3)]
+    walk = pas[7]  # B Jones in for pitcher, then four balls
+    assert walk['events'][0]['is_pitch'] is False
+    assert walk['events'][-1]['runner_1b_after'] == '#8'
+    single = pas[8]  # #5 singles, #8 scores
+    last = single['events'][-1]
+    assert (last['runner_1b_before'], last['runner_1b_after'], last['runs_scored']) == ('#8', '#5', 1)
+    hr = pas[3]
+    assert hr['events'][-1]['runs_scored'] == 1 and hr['events'][-1]['runner_1b_after'] is None
+    rows = gcp.to_pitch_rows(single, plate_appearance_id=7)
+    assert rows[0]['plate_appearance_id'] == 7 and set(rows[0]) == {'plate_appearance_id', *gcp.PITCH_TABLE_COLUMNS}
 
 
 if __name__ == '__main__':

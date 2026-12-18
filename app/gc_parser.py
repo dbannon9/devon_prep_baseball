@@ -273,7 +273,7 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
             'devon_batting': devon_batting,
             'result': p.result,
             'is_pa': p.result not in NON_PA_RESULTS,
-            'batter_name': batter_name(p.description),
+            'batter_name': batter_name(p.description) if p.result not in NON_PA_RESULTS else None,
             'pitcher_name': pitcher[p.half],
             'outs_before': outs_before,
             'outs_after': outs,
@@ -289,6 +289,12 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
             'pitch_sequence': p.pitch_sequence,
             'description': p.description,
         })
+
+    # A "Runner Out" play ends the half inning with the batter still at the
+    # plate; that batter leads off his team's next half inning.
+    for i, pa in enumerate(pas):
+        if not pa['is_pa']:
+            pa['batter_name'] = next((q['batter_name'] for q in pas[i + 1:] if q['half'] == pa['half'] and q['is_pa']), None)
 
     # Back-fill the starting pitcher for PAs before the first time GC named one.
     for half in ('Top', 'Bottom'):
@@ -392,8 +398,216 @@ PA_TABLE_COLUMNS = [
 
 
 def to_db_rows(pas, game_id):
-    """Rows for the plate_appearances table (true plate appearances only)."""
-    return [{'game_id': game_id, **{c: pa[c] for c in PA_TABLE_COLUMNS}} for pa in pas if pa['is_pa']]
+    """Rows for the plate_appearances table, in game order.
+
+    "Runner Out" plays are included so their pitches have a parent row; leave
+    result = 'Runner Out' out of PA/AB counts when aggregating.
+    """
+    return [{'game_id': game_id, **{c: pa[c] for c in PA_TABLE_COLUMNS}} for pa in pas]
+
+
+# --- Pitch-by-pitch events and base runners -------------------------------
+
+PITCH_RESULTS = {
+    'ball': 'ball',
+    'looking': 'called_strike',
+    'swinging': 'swinging_strike',
+    'foul tip': 'foul_tip',
+    'foul bunt': 'foul_bunt',
+    'foul': 'foul',
+    'in play': 'in_play',
+}
+PITCH_TOKEN_RE = re.compile(r'^(Ball \d|Strike \d (?:looking|swinging)|Foul(?: tip| bunt)?|In play)$', re.I)
+BASE_NUM = {'1st': 1, '2nd': 2, '3rd': 3, 'home': 4}
+
+# Where the batter ends up for each result (4 = scored). Outs are absent.
+BATTER_DEST = {
+    'Single': 1, 'Double': 2, 'Triple': 3, 'Home Run': 4, 'Walk': 1, 'Intentional Walk': 1,
+    'Hit By Pitch': 1, 'Error': 1, "Catcher's Interference": 1, "Fielder's Choice": 1,
+}
+
+RUNNER_PATTERNS = [
+    # (regex on one clause, action) where action is a base number, 'score', 'out' or 'sub'
+    (re.compile(r'^(?P<n>.+?) in for (?:pinch runner |runner )?(?P<o>(?!pitcher\b|at\b).+)$'), 'sub'),
+    (re.compile(r'^(?P<n>.+?) (?:scores|steals home|advances to home)\b'), 'score'),
+    (re.compile(r'^(?P<n>.+?) (?:picked off|caught stealing|thrown out|out)\b'), 'out'),
+    (re.compile(r'^(?P<n>.+?) (?:steals|advances to|remains at|held up at|to) (?P<b>1st|2nd|3rd)\b'), 'base'),
+]
+
+
+KNOWN_ACTION_RE = re.compile(r'Lineup changed|Pickoff attempt|in at |in for |Balk|Wild pitch|Passed ball', re.I)
+
+
+def _clauses(text):
+    return [c.strip().rstrip('.') for c in (text or '').split(', ') if c.strip().rstrip('.')]
+
+
+class Bases:
+    def __init__(self):
+        self.on = {1: None, 2: None, 3: None}
+        self.runs = 0
+        self.outs = 0
+
+    def snapshot(self):
+        return dict(self.on)
+
+    def _remove(self, name):
+        for b, n in self.on.items():
+            if n == name:
+                self.on[b] = None
+                return b
+        return None
+
+    def place(self, name, base):
+        """Put a runner on a base, pushing a forced runner ahead of him."""
+        if base >= 4:
+            self.runs += 1
+            return
+        occupant = self.on[base]
+        if occupant and occupant != name:
+            self.place(occupant, base + 1)
+        self.on[base] = name
+
+    def apply_clause(self, clause):
+        """Apply one runner clause. Returns True if it was a runner event."""
+        for rx, action in RUNNER_PATTERNS:
+            m = rx.match(clause)
+            if not m:
+                continue
+            name = m.group('n').strip()
+            if action == 'sub':
+                old = m.group('o').strip()
+                for b, n in self.on.items():
+                    if n == old:
+                        self.on[b] = name
+                        return True
+                return False  # a defensive sub, not a pinch runner
+            self._remove(name)
+            if action == 'score':
+                self.runs += 1
+            elif action == 'out':
+                self.outs += 1
+            else:
+                self.on[BASE_NUM[m.group('b')]] = name
+            return True
+        return False
+
+
+def _pitch_result(token):
+    t = token.lower()
+    for key, val in PITCH_RESULTS.items():
+        if key in t:
+            return val
+    return None
+
+
+def build_pitch_events(pas):
+    """Add pa['events']: one dict per pitch or mid-PA action, with count, outs and runners.
+
+    Also returns warnings where the count or runs don't line up with what GC printed.
+    """
+    warnings = []
+    bases, last_half = Bases(), None
+    for pa in pas:
+        key = (pa['inning'])
+        if key != last_half:
+            bases, last_half = Bases(), key
+        bases.runs = 0
+        bases.outs = pa['outs_before']
+        balls = strikes = 0
+        events = []
+
+        def add(is_pitch, description, result=None, after_hook=None):
+            nonlocal balls, strikes
+            before = dict(balls_before=balls, strikes_before=strikes, outs_before=bases.outs,
+                          runs_before=bases.runs, **{f'runner_{b}b_before': n for b, n in bases.on.items()})
+            if result == 'ball':
+                balls = min(balls + 1, 4)
+            elif result in ('called_strike', 'swinging_strike', 'foul_tip', 'foul_bunt'):
+                strikes = min(strikes + 1, 3)
+            elif result == 'foul' and strikes < 2:
+                strikes += 1
+            if after_hook:
+                after_hook()
+            events.append({
+                'event_index': len(events) + 1,
+                'is_pitch': is_pitch,
+                'pitch_result': result,
+                'description': description,
+                **{k: v for k, v in before.items() if k != 'runs_before'},
+                'balls_after': balls, 'strikes_after': strikes, 'outs_after': bases.outs,
+                **{f'runner_{b}b_after': n for b, n in bases.on.items()},
+                'runs_scored': bases.runs - before['runs_before'],
+            })
+
+        for token in _clauses(pa['pitch_sequence']):
+            if PITCH_TOKEN_RE.match(token):
+                result = _pitch_result(token)
+                add(True, token, result)
+                gc_num = re.match(r'^(Ball|Strike) (\d)', token)
+                if gc_num:
+                    expected = balls if gc_num.group(1) == 'Ball' else strikes
+                    if int(gc_num.group(2)) != expected:
+                        warnings.append(f"{pa['inning']}, {pa['batter_name']}: count drifted at '{token}' (tracked {balls}-{strikes}).")
+            else:
+                matched = []
+                add(False, token, None, after_hook=lambda t=token: matched.append(bases.apply_clause(t)))
+                if not matched[0] and not KNOWN_ACTION_RE.search(token) and len(events) > 1:
+                    # Trailing detail like "pitcher #4" after "picked off at 2nd": fold it in.
+                    extra = events.pop()
+                    events[-1]['description'] += ', ' + extra['description']
+
+        # The play itself: batter result plus runner movement from the description.
+        def finish():
+            clauses = _clauses(pa['description'])
+            if pa['is_pa'] and clauses:
+                clauses = clauses[1:]           # first clause is the batter
+            for c in clauses:
+                bases.apply_clause(c)
+            dest = BATTER_DEST.get(pa['result'])
+            if pa['is_pa'] and dest and pa['batter_name']:
+                bases.place(pa['batter_name'], dest)
+            elif pa['is_pa'] and not dest:
+                bases.outs += 1 if pa['outs_after'] > bases.outs else 0
+            bases.outs = max(bases.outs, pa['outs_after'])  # GC's printed outs win (double plays etc.)
+
+        if pa['result'] == 'Hit By Pitch':
+            add(True, 'Hit by pitch', 'hit_by_pitch', after_hook=finish)
+        elif events and events[-1]['is_pitch'] and (pa['result'] not in NON_PA_RESULTS):
+            # Movement on the play belongs to the last pitch (ball 4, strike 3, in play).
+            last = events.pop()
+            bases.on = {b: last[f'runner_{b}b_before'] for b in (1, 2, 3)}
+            bases.outs, bases.runs = last['outs_before'], bases.runs - last['runs_scored']
+            balls, strikes = last['balls_before'], last['strikes_before']
+            add(True, last['description'], last['pitch_result'], after_hook=finish)
+        elif pa['description']:
+            add(False, pa['description'], None, after_hook=finish)
+        else:
+            finish()
+            if events:  # fold the end-of-play state into the last event
+                events[-1].update({'outs_after': bases.outs, **{f'runner_{b}b_after': n for b, n in bases.on.items()}})
+
+        bat_before = pa['devon_score_before'] if pa['devon_batting'] else pa['other_score_before']
+        bat_after = pa['devon_score_after'] if pa['devon_batting'] else pa['other_score_after']
+        if pa['devon_batting'] is not None and bases.runs != bat_after - bat_before:
+            warnings.append(f"{pa['inning']}, {pa['batter_name']}: tracked {bases.runs} run(s) but the score changed by {bat_after - bat_before}.")
+        pa['events'] = events
+        pa['runs_on_play'] = bases.runs
+        if bases.outs >= 3:
+            bases.on = {1: None, 2: None, 3: None}
+    return warnings
+
+
+PITCH_TABLE_COLUMNS = [
+    'event_index', 'is_pitch', 'pitch_result', 'description',
+    'balls_before', 'strikes_before', 'balls_after', 'strikes_after', 'outs_before', 'outs_after',
+    'runner_1b_before', 'runner_2b_before', 'runner_3b_before',
+    'runner_1b_after', 'runner_2b_after', 'runner_3b_after', 'runs_scored',
+]
+
+
+def to_pitch_rows(pa, plate_appearance_id):
+    return [{'plate_appearance_id': plate_appearance_id, **{c: e[c] for c in PITCH_TABLE_COLUMNS}} for e in pa['events']]
 
 
 def parse_gc_text(text):

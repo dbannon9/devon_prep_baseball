@@ -63,6 +63,7 @@ pas, is_devon_home, devon_final, other_final = gcp.build_plate_appearances(
 )
 lookup = gcp.build_name_lookup(players, roster=dp_team_name)
 gcp.attach_player_ids(pas, lookup)
+game.warnings.extend(gcp.build_pitch_events(pas))
 
 with other_col:
     venue = st.text_input("Venue", value='Devon Prep' if is_devon_home else other_team_name)
@@ -132,6 +133,12 @@ st.dataframe(
     width='stretch',
 )
 
+with st.expander("Pitch-by-pitch"):
+    pitch_preview = pd.DataFrame([
+        {'inning': pa['inning'], 'batter': pa['batter_name'], **e} for pa in pas for e in pa['events']
+    ])
+    st.dataframe(pitch_preview, hide_index=True, width='stretch')
+
 #%% Save
 
 duplicate = (
@@ -153,10 +160,13 @@ if st.button("Save Game", type="primary", disabled=duplicate or not other_team_n
     game_id = db.client.table("games").insert(new_game).execute().data[0]['id']
     rows = gcp.to_db_rows(pas, game_id)
     try:
-        db.client.table("plate_appearances").insert(rows).execute()
+        saved = db.client.table("plate_appearances").insert(rows).execute().data
+        pitch_rows = [r for pa, saved_pa in zip(pas, saved) for r in gcp.to_pitch_rows(pa, saved_pa['id'])]
+        db.client.table("pitches").insert(pitch_rows).execute()
     except Exception as e:
-        # Don't leave a game with no PAs behind
+        # Don't leave a half-saved game behind (deleting the game cascades to PAs and pitches)
         db.client.table("games").delete().eq('id', game_id).execute()
-        st.error(f"Saving plate appearances failed, so the game was not saved: {e}")
+        st.error(f"Saving failed, so the game was not saved: {e}")
         st.stop()
-    st.success(f"Saved game {game_id} with {len(rows)} plate appearances.")
+    n_pa = sum(pa['is_pa'] for pa in pas)
+    st.success(f"Saved game {game_id}: {n_pa} plate appearances and {len(pitch_rows)} pitch events.")
