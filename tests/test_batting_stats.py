@@ -140,3 +140,10 @@ def test_season_table_splits_levels_under_their_season():
     assert split['PA'].tolist() == [3, 2, 1, 1, 4]
     assert split['BA'].tolist()[:3] == pytest.approx([2 / 3, 1 / 2, 1])
     bs.style_table(split[['Season', 'Class', 'Level', 'PA', 'BA']]).to_html()
+
+
+def test_scrimmages_are_marked_and_count_as_games():
+    games = [GAME, {**GAME, 'id': 2, 'is_scrimmage': True}, {**GAME, 'id': 3, 'is_scrimmage': None}]
+    log, _ = bs.batting_log(games, [pa(g, 10, 'Single', game_id=g) for g in (1, 2, 3)], [], [])
+    assert dict(zip(log['game_id'], log['is_scrimmage'])) == {1: False, 2: True, 3: False}
+    assert bs.summarize(log, [])['G'].item() == 3

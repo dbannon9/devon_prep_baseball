@@ -57,7 +57,7 @@ COUNTS = ['PA', 'AB', 'H', '1B', '2B', '3B', 'HR', 'BB', 'IBB', 'HBP', 'K', 'SF'
 COUNTING_COLUMNS = ['G', 'PA', 'H', '1B', '2B', '3B', 'HR', 'BB', 'HBP', 'R', 'RBI', 'SB', 'CS']
 RATE_COLUMNS = ['BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'BB%', 'K%', 'ISO', 'BABIP',
                 'Pull%', 'Cent%', 'Oppo%']
-LOG_COLUMNS = ['player_id', 'game_id', 'season', 'date', 'level', 'home_away', 'pitcher_hand', *COUNTS, 'woba_points']
+LOG_COLUMNS = ['player_id', 'game_id', 'season', 'date', 'level', 'home_away', 'is_scrimmage', 'pitcher_hand', *COUNTS, 'woba_points']
 
 CLASS_BY_YEARS_LEFT = {0: 'Senior', 1: 'Junior', 2: 'Sophomore', 3: 'Freshman'}
 
@@ -199,6 +199,7 @@ def batting_log(games, plate_appearances, pitches, players):
             'game_id': pa['game_id'], 'season': season, 'date': pd.Timestamp(game['date']),
             'level': game.get('level') or 'Unknown',
             'home_away': {True: 'Home', False: 'Away'}.get(game.get('is_devon_home'), 'Unknown'),
+            'is_scrimmage': bool(game.get('is_scrimmage')),
             'pitcher_hand': {'R': 'RHP', 'L': 'LHP'}.get(pa.get('pitcher_handedness'), 'Unknown'),
         }
         events = sorted(events_by_pa.get(pa['id'], []), key=lambda e: e['event_index'])

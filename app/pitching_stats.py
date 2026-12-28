@@ -23,7 +23,7 @@ GAME_COUNTS = ['GS', 'W', 'L', 'SV']        # belong to a whole game, so they ca
 COUNTS = ['TBF', 'AB', 'H', 'HR', 'BB', 'K', 'SF', 'IP', *GAME_COUNTS, *BATTED_BALL_COUNTS]     # IP is in outs
 COUNTING_COLUMNS = ['G', 'GS', 'IP', 'W', 'L', 'SV']
 RATE_COLUMNS = ['K%', 'BB%', 'GB%', 'LD%', 'FB%', 'BABIP', 'Pull%', 'Cent%', 'Oppo%']
-LOG_COLUMNS = ['player_id', 'game_id', 'season', 'level', 'home_away', 'batter_hand', *COUNTS]
+LOG_COLUMNS = ['player_id', 'game_id', 'season', 'level', 'home_away', 'is_scrimmage', 'batter_hand', *COUNTS]
 
 STAT_HELP = {
     'GS': 'Games started',
@@ -142,6 +142,7 @@ def pitching_log(games, plate_appearances, pitches):
         shared = {
             'game_id': game['id'], 'season': season, 'level': game.get('level') or 'Unknown',
             'home_away': {True: 'Home', False: 'Away'}.get(game.get('is_devon_home'), 'Unknown'),
+            'is_scrimmage': bool(game.get('is_scrimmage')),
         }
         for pa in pas:
             if not _opponent_batting(pa) or pd.isna(pa['pitcher_id']):
