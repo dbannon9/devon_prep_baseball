@@ -431,24 +431,19 @@ def show_results(kind, log, stats, hand_field, hand_label):
     # Splits: leaving a filter empty means everything
     filters = {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label}
     split_by_hand = False
-    for col, (field, label) in zip(st.columns(len(filters)), filters.items()):
+    *filter_boxes, toggle_box = st.columns([3] * len(filters) + [1.4], vertical_alignment="bottom")
+    for col, (field, label) in zip(filter_boxes, filters.items()):
         picked = col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{kind}_{field}_{player_select}")
         if picked:
             log = log[log[field].isin(picked)]
             split_by_hand = split_by_hand or field == hand_field
+    split_levels = toggle_box.toggle("Split levels", key=f"{kind}_split_levels",
+                                     help="Adds a row for each level under any season played at more than one")
     if log.empty:
         st.write("No games match these filters")
         return
 
-    grad_year = players_show.loc[player_select, 'grad_year']
-    seasons = stats.summarize(log, ['season']).sort_values('season', ascending=False)
-    seasons.insert(0, 'Class', [batting_stats.class_in_season(grad_year, s) for s in seasons['season']])
-    seasons.insert(0, 'Season', seasons['season'].astype(str))
-    if len(seasons) > 1:
-        total = stats.summarize(log, [])
-        total.insert(0, 'Class', '')
-        total.insert(0, 'Season', 'Total')
-        seasons = pd.concat([seasons, total], ignore_index=True)
+    seasons = batting_stats.season_table(log, stats.summarize, players_show.loc[player_select, 'grad_year'], split_levels)
 
     standard = stats.COUNTING_COLUMNS
     if kind == "pitching" and split_by_hand:    # a win can't be split between righties and lefties
@@ -457,7 +452,7 @@ def show_results(kind, log, stats, hand_field, hand_label):
     for title, columns in (("Rates", stats.RATE_COLUMNS), ("Standard", standard)):
         st.subheader(title, divider="yellow")
         st.dataframe(
-            batting_stats.style_table(seasons[['Season', 'Class', *columns]]),
+            batting_stats.style_table(seasons[['Season', 'Class', 'Level', *columns]]),
             hide_index=True,
             column_config={c: st.column_config.Column(help=stats.STAT_HELP[c]) for c in columns if c in stats.STAT_HELP},
         )

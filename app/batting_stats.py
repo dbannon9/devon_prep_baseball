@@ -280,6 +280,9 @@ def summarize(log, by):
 
 # App yellow text on a lighter navy than the other rows
 TOTAL_ROW_STYLE = 'background-color: #1b3a6b; color: #f1d71c'
+# One level's share of the season above it: a shade lighter than a season row, with softer text
+LEVEL_ROW_STYLE = 'background-color: #0d2145; color: #b8c4d9'
+LEVEL_INDENT = '\u2003'
 
 BLANK_NOTE = 'Blank when too many of the balls have no record of it.'
 BATTED_BALL_HELP = {
@@ -330,14 +333,53 @@ def format_innings(outs):
     return f'{int(outs) // 3}.{int(outs) % 3}'
 
 
-def _highlight_total(row):
-    return [TOTAL_ROW_STYLE if row['Season'] == 'Total' else ''] * len(row)
+LEVEL_ORDER = ['Varsity', 'Junior Varsity', 'Freshman']
+
+
+def _level_label(log):
+    levels = log['level'].unique()
+    if len(levels) == 1:
+        return 'JV' if levels[0] == 'Junior Varsity' else levels[0]     # the full name gets cut off in the table
+    return f'{len(levels)} Levels'
+
+
+def season_table(log, summarize, grad_year, split_levels=False):
+    """One row per season, newest first, then a Total row when there's more than one season.
+
+    With split_levels, a season played at two or more levels is followed by an indented row for each one.
+    """
+    def row(rows, label, player_class):
+        out = summarize(rows, [])
+        for i, (name, value) in enumerate((('Season', label), ('Class', player_class), ('Level', _level_label(rows)))):
+            out.insert(i, name, value)
+        return out
+
+    table = []
+    seasons = sorted(log['season'].unique(), reverse=True)
+    for season in seasons:
+        in_season = log[log['season'] == season]
+        player_class = class_in_season(grad_year, season)
+        table.append(row(in_season, str(season), player_class))
+        levels = sorted(in_season['level'].unique(), key=lambda v: (LEVEL_ORDER.index(v) if v in LEVEL_ORDER else 9, v))
+        if split_levels and len(levels) > 1:
+            table += [row(in_season[in_season['level'] == level], f'{LEVEL_INDENT}{season}', player_class) for level in levels]
+    if len(seasons) > 1:
+        table.append(row(log, 'Total', ''))
+    return pd.concat(table, ignore_index=True)
+
+
+def _row_style(row):
+    if row['Season'] == 'Total':
+        style = TOTAL_ROW_STYLE
+    else:
+        style = LEVEL_ROW_STYLE if row['Season'].startswith(LEVEL_INDENT) else ''
+    return [style] * len(row)
 
 
 def style_table(df):
-    """Format the rates and color the Total row. Numbers stay numbers underneath, so sorting still works."""
+    """Format the rates and color the Total and level rows. Numbers stay numbers underneath, so sorting still works."""
     formats = {c: format_percent for c in df.columns if c.endswith('%')}
     formats |= {c: format_average for c in ('BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'ISO', 'BABIP') if c in df.columns}
     if 'IP' in df.columns:
         formats['IP'] = format_innings
-    return df.style.format(formats, na_rep='–').apply(_highlight_total, axis=1)
+    return df.style.format(formats, na_rep='–').apply(_row_style, axis=1)
