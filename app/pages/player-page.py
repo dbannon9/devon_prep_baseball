@@ -107,18 +107,25 @@ st.title('Player Summary Page')
 
 with st.container(border=True):
 
-    active_players = players_show[players_show['active'] == True]
-
-    player_options = dict(zip(active_players.index, active_players['full_name']))
-
     if current_user_type == "Player":
         player_select = users.loc[users['email'] == current_user_email, 'player_id'].iloc[0]
         st.markdown(f"Showing player data for ***{players.loc[players['id'] == player_select, 'full_name'].iloc[0]}***")
     else:
-        player_select = st.selectbox(
+        toggle_box, player_box = st.columns([1, 4], vertical_alignment="bottom")
+
+        def keep_player():      # the list resets when its options change, so remember who was picked
+            st.session_state["kept_player"] = st.session_state.get("player")
+
+        include_inactive = toggle_box.toggle("Include inactive players", key="include_inactive", on_change=keep_player)
+        listed = players_show if include_inactive else players_show[players_show['active']]
+        player_options = listed['full_name'].to_dict()
+        kept = st.session_state.get("kept_player")
+        player_select = player_box.selectbox(
             "Player",
-            options=list(player_options.keys()),
-            format_func=lambda id: player_options[id]
+            options=list(player_options),
+            index=list(player_options).index(kept) if kept in player_options else 0,
+            format_func=lambda id: player_options[id],
+            key="player"
         )
 
 players_reset = players_show.reset_index()
@@ -165,6 +172,8 @@ player_dkhit = player_dkhit[
 
 # prep percentile data
 player_class = players_reset[players_reset['id']==player_select]['class'].iloc[0]
+if player_class == 'Grad':      # there's no curve for grads, so compare them with seniors
+    player_class = 'Senior'
 dk_curves_class = dk_curves[dk_curves['class'] == player_class]
 
 def get_percentile(value, curve_row):
