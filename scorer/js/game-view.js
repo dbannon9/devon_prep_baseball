@@ -1,14 +1,15 @@
-// Live game scoring screen.
+// Live game scoring screen. `past` is what's known from other games: { saved, docs }.
 
 import {
   BASE_NAME, CONTACTS, FIELDERS, OUT_REASONS, PLAY_RESULTS, RUNNER_REASONS,
   batterOf, battingSide, checkPlay, defaultPlay, gameOverHint, inningLabel, pitcherOf, playerName, replay,
 } from './engine.js';
+import { knownOpponents } from './opponents.js';
 import { saveDoc } from './store.js';
 import { syncSoon, syncNow } from './sync.js';
-import { button, choices, confirmSheet, h, pickPlayer, sheet, toast } from './ui.js';
+import { button, choices, confirmSheet, h, pickOpponent, pickPlayer, sheet, toast } from './ui.js';
 
-export function gameView(doc, roster, root, header) {
+export function gameView(doc, roster, past, root, header) {
   let state = replay(doc.setup, doc.events);
   let hintDismissed = null;
 
@@ -78,7 +79,12 @@ export function gameView(doc, roster, root, header) {
     } else if (e) add(e);
   }
 
-  const newPlayer = (side, title, opts = {}) => pickPlayer(title, roster, doc.setup.level, { numberOnly: side === 'opp', ...opts });
+  // Opponents seen before, including earlier in this game.
+  const seen = () => knownOpponents(doc.setup.opponent, doc.setup.level, past.saved, [doc, ...past.docs.filter(d => d.id !== doc.id)]);
+  const isIn = (p, players) => players.some(x => x.realName === p.name && (x.num || '') === p.num);
+  const newPlayer = (side, title, { exclude = [], throws } = {}) => (side === 'opp'
+    ? pickOpponent(title, seen().filter(p => !isIn(p, exclude)), { throws })
+    : pickPlayer(title, roster, doc.setup.level, { exclude: exclude.map(p => p.key) }));
 
   async function changePitcher(side = fielding()) {
     const player = await newPlayer(side, `New pitcher for ${teamName(side)}`, { throws: true });
@@ -86,28 +92,26 @@ export function gameView(doc, roster, root, header) {
   }
 
   async function editOpponent(p, throws = false) {
-    const got = await pickPlayer(`${playerName(p)}: number and side`, [], null, { numberOnly: true, throws });
+    const others = throws ? [] : state.lineup.opp.filter(x => x.key !== p.key);
+    const got = await pickOpponent(playerName(p), seen().filter(x => !isIn(x, others)), { was: p, throws });
     if (!got) return;
-    const patch = {};
-    if (got.num) { patch.num = got.num; patch.name = got.name; }
-    if (got.bats) patch.bats = got.bats;
-    if (got.throws) patch.throws = got.throws;
-    if (Object.keys(patch).length) add({ t: 'info', key: p.key, patch });
+    const { key, id, ...patch } = got;
+    await add({ t: 'info', key: p.key, patch });
   }
 
   async function lineupSheet(side) {
     const act = await sheet(`${teamName(side)} lineup`, close => [
       h('div', { class: 'lineup' }, state.lineup[side].map((p, i) => h('div', { class: `slot${i === state.order[side] ? ' up' : ''}` },
         h('b', {}, i + 1), h('span', {}, playerName(p)),
-        side === 'opp' ? button('Number', () => close(() => editOpponent(p))) : null,
+        side === 'opp' ? button('Edit', () => close(async () => { await editOpponent(p); lineupSheet(side); })) : null,
         button('Sub', () => close(async () => {
-          const player = await newPlayer(side, `Batting ${i + 1}`, { exclude: state.lineup[side].map(x => x.key) });
+          const player = await newPlayer(side, `Batting ${i + 1}`, { exclude: state.lineup[side] });
           if (player) add({ t: 'sub', side, slot: i, player });
         })),
         button('Remove', () => close(() => add({ t: 'dropBatter', side, slot: i }))),
         side === battingSide(state) && i !== state.order[side] ? button('Now up', () => close(() => add({ t: 'setBatter', slot: i }))) : null))),
       button('Add batter to the end', () => close(async () => {
-        const player = await newPlayer(side, `Batting ${state.lineup[side].length + 1}`, { exclude: state.lineup[side].map(x => x.key) });
+        const player = await newPlayer(side, `Batting ${state.lineup[side].length + 1}`, { exclude: state.lineup[side] });
         if (player) add({ t: 'addBatter', side, player });
       }), 'wide'),
       button('Change pitcher', () => close(() => changePitcher(side)), 'wide'),
@@ -217,7 +221,7 @@ export function gameView(doc, roster, root, header) {
   async function pitcherSheet(p) {
     const act = await sheet(playerName(p), close => [
       button('New pitcher', () => close(() => changePitcher()), 'wide primary'),
-      button('Fix number or throwing hand', () => close(() => editOpponent(p, true)), 'wide')]);
+      button('Edit number, name or throwing hand', () => close(() => editOpponent(p, true)), 'wide')]);
     act?.();
   }
 

@@ -5,6 +5,7 @@ import { API_URL } from './config.js';
 import { allDocs, getSetting, markSynced, setSetting } from './store.js';
 import { dkSubmission, isDk } from './dk-submission.js';
 import { replay, toRows } from './engine.js';
+import { opponentsIn } from './opponents.js';
 
 export const status = { state: 'idle', pending: 0, message: '' };
 const listeners = new Set();
@@ -23,9 +24,13 @@ async function call(code, options = {}) {
 
 // Check the code and keep the roster for offline use.
 export async function signIn(code) {
-  const { label, players } = await call(code);
+  await loadRoster(code);
   await setSetting('code', code);
-  await setSetting('roster', { players, label, fetchedAt: new Date().toISOString() });
+}
+
+async function loadRoster(code) {
+  const { label, players, opponents = [] } = await call(code);
+  await setSetting('roster', { players, opponents, label, fetchedAt: new Date().toISOString() });
 }
 
 // Devices set up before one code covered every team stored one per level.
@@ -35,7 +40,7 @@ export async function savedCode() {
 
 export function submission(doc) {
   if (isDk(doc)) return dkSubmission(doc);
-  const rows = toRows(doc.setup, replay(doc.setup, doc.events));
+  const rows = { ...toRows(doc.setup, replay(doc.setup, doc.events)), opponents: opponentsIn(doc) };
   return {
     client_id: doc.id, revision: doc.rev, scorer_name: doc.scorerName || '',
     is_final: !!doc.final, document: doc, rows,
@@ -79,9 +84,10 @@ export function startSync() {
   addEventListener('online', syncNow);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
   syncNow();
+  refreshRoster().catch(() => {}); // offline: keep using the saved one
 }
 
 export async function refreshRoster() {
   const code = await savedCode();
-  if (code) await signIn(code);
+  if (code) await loadRoster(code);
 }

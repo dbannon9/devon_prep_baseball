@@ -1,5 +1,5 @@
 // The only door between the scorer app and the database. It can do two things
-// for a device with a valid access code: return the roster, and store a
+// for a device with a valid access code: return player lists, and store a
 // submission for a coach to review. `db` is injected so tests can fake it.
 
 const LEVELS = ['Varsity', 'Junior Varsity', 'Freshman'];
@@ -44,6 +44,9 @@ function badSubmission(b) {
   if (!head || !Array.isArray(list)) return 'Missing data';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(head.date || '')) return 'Bad date';
   if (!LEVELS.includes(head.level)) return 'Bad team';
+  // Opposing players the scorer named. App versions before this don't send any.
+  const named = b.rows.opponents ?? [];
+  if (!Array.isArray(named) || named.length > 200 || !named.every(o => o && typeof o.name === 'string' && typeof o.num === 'string')) return 'Bad opponents';
   return null;
 }
 
@@ -56,7 +59,8 @@ export async function handle(req, db) {
 
     if (req.method === 'GET') {
       // `level` is only for app versions from before one code covered every team.
-      return reply(200, { level: code.level ?? 'Varsity', label: code.label, players: await db.roster() });
+      const [players, opponents] = await Promise.all([db.roster(), db.opponents()]);
+      return reply(200, { level: code.level ?? 'Varsity', label: code.label, players, opponents });
     }
     if (req.method !== 'POST') return reply(405, { error: 'Not allowed' });
 
