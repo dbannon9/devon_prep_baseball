@@ -179,3 +179,10 @@ def test_rates_stay_blank_when_only_outs_have_a_type():
     for result in ('Ground Out', 'Fly Out', 'Single', 'Single'):
         g.face(1, A, result, hand='R')
     assert g.stats().loc[A, ['GB%', 'LD%', 'FB%', 'Pull%', 'Cent%', 'Oppo%']].isna().all()
+
+
+def test_scrimmages_are_marked():
+    g = Game()
+    g.pitch(1, A)
+    for extra, expected in (({}, False), ({'is_scrimmage': None}, False), ({'is_scrimmage': True}, True)):
+        assert set(ps.pitching_log([{**g.game(), **extra}], g.pas, g.events)['is_scrimmage']) == {expected}

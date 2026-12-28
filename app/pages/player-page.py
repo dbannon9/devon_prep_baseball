@@ -431,7 +431,7 @@ def show_results(kind, log, stats, hand_field, hand_label):
     # Splits: leaving a filter empty means everything
     filters = {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label}
     split_by_hand = False
-    *filter_boxes, toggle_box = st.columns([3] * len(filters) + [1.4], vertical_alignment="bottom")
+    *filter_boxes, toggle_box = st.columns([3] * len(filters) + [2], vertical_alignment="bottom")
     for col, (field, label) in zip(filter_boxes, filters.items()):
         picked = col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{kind}_{field}_{player_select}")
         if picked:
@@ -439,6 +439,8 @@ def show_results(kind, log, stats, hand_field, hand_label):
             split_by_hand = split_by_hand or field == hand_field
     split_levels = toggle_box.toggle("Split levels", key=f"{kind}_split_levels",
                                      help="Adds a row for each level under any season played at more than one")
+    if not toggle_box.toggle("Include scrimmages", value=True, key=f"{kind}_scrimmages"):
+        log = log[~log['is_scrimmage'].astype(bool)]
     if log.empty:
         st.write("No games match these filters")
         return
