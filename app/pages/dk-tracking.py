@@ -1,137 +1,178 @@
 #%% Imports
 
+import sys
+from pathlib import Path
+
+import pandas as pd
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
-import pandas as pd
-import numpy as np
-from datetime import date, time, datetime
-import math
-from decimal import Decimal
-import os
-import matplotlib.pyplot as plt
-import matplotlib.colors as mcolors
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import dk_match as dk
 
 #%% Connect to Supabase
-db = st.connection("supabase",type=SupabaseConnection)
+db = st.connection("supabase", type=SupabaseConnection)
+
+TIMEZONE = "America/New_York"
+LEAVE_OUT = "(Leave out)"
 
 #%% Data Retrieval
 
-# Function to fetch data from any table
-def fetch_table_data(table_name):
-    response = db.client.table(table_name).select("*").execute()
+logs = (
+    db.client.table("dk_session_logs").select("*")
+    .order("session_date", desc=True).order("created_at", desc=True).limit(50).execute().data or []
+)
+players = db.client.table("players").select("id, first_name, last_name").order("last_name").execute().data or []
 
-    # Supabase v2 client: actual rows are in response.data
-    data = response.data
-    if not data:
-        st.warning(f"No data returned from table '{table_name}'.")
-        return pd.DataFrame()
-
-    # Normalize into DataFrame
-    df = pd.DataFrame(data)
-
-   # Set index to 'id' if it exists, otherwise 'uuid'
-    if 'id' in df.columns:
-        df.set_index('id', inplace=True)
-    elif 'uuid' in df.columns:
-        df.set_index('uuid', inplace=True)
-    return df
-
-# Fetch data from all tables, then align id to supabase index
-players = fetch_table_data('players')
-dk_sessions = fetch_table_data('dk_sessions')
-
-#%% Data Adjustments
-
-# assign class levels to index of years
-classdict = {
-        0: "Grad",
-        1: "Senior",
-        2: "Junior",
-        3: "Sophomore",
-        4: "Freshman",
-        5: "Middle"
-}
-
-# create the display version of players
-players_show = players.copy()
-
-# assign class year names to each player based on graduation year
-def classdef(df):
-    class_years = []
-    for grad_year in df['grad_year']:
-        if isinstance(grad_year, Decimal):
-            grad_year = int(grad_year)
-        # Calculate difference in years between grad date and today
-        years_diff = math.ceil((date(grad_year, 9, 1) - date.today()).days / 365)
-        # Cap within 0–5
-        if years_diff >= 5:
-            years_diff = 5
-        elif years_diff < 1:
-            years_diff = 0
-        # Look up label from classdict
-        class_year = classdict.get(years_diff, "Unknown")
-        class_years.append(class_year)
-    # Assign back to the DataFrame
-    df['class'] = class_years
-
-# Run the function on your display DataFrame
-classdef(players_show)
-
-# Create Players Full Name Column
-players_show['full_name'] = players_show['first_name'] + ' ' + players_show['last_name']
-
-# assign player active status by class
-active_classes = ['Freshman','Sophomore','Junior','Senior']
-players_show['active'] = players_show['class'].isin(active_classes)
-
-# create currentplayers table
-currentplayers = players_show.query('active == True')
-
-# Prepare dropdown options
-player_options = players_show['full_name'].to_dict()
-active_player_options = currentplayers['full_name'].to_dict()
+# Name shown for each player, with the id added if two share a name
+names = {}
+for p in players:
+    name = f"{p['first_name']} {p['last_name']}"
+    names[p['id']] = f"{name} ({p['id']})" if name in names.values() else name
+ids = {name: id for id, name in names.items()}
 
 
-#%% Get recent data from table
-today_str = date.today().isoformat()
-dk_session_today = dk_sessions[
-    dk_sessions["session_date"] == today_str
-]
+def local(times):
+    return pd.to_datetime(times, utc=True, unit='s').dt.tz_convert(TIMEZONE)
 
-if dk_session_today.empty:
-    max_swing_today = 0
-    last_bat_length = 32
-else:
-    max_swing_today = dk_session_today["swing_number"].max()
-    last_bat_length = dk_session_today.iloc[-1]["bat_length"]
 
-#%% Form
+#%% Choose a session
+
 st.title("DK Session Tracking")
+st.caption("Record who's hitting in the scorebook app, then upload the DK file here to put a player on every swing.")
+if st.session_state.get("dk_message"):
+    st.success(st.session_state.pop("dk_message"))
 
-# form
-session_date = st.date_input("Session Date", value=date.today())
-hitter = st.selectbox("Hitter", options=list(active_player_options.keys()), format_func=lambda id: active_player_options[id])
-bat_length = st.number_input("Bat Length",value=int(last_bat_length))
-if max_swing_today == 0:
-    st.markdown(f"No swings yet today. Start session below with swing 1.")
-else:
-    st.markdown(f"_Most recent swing number today: ***{max_swing_today}***_")
-start_swing = st.number_input("Start Swing Number",value=int(max_swing_today+1))
-end_swing = st.number_input("End Swing Number",value=int(max_swing_today+5))
-session_date_iso = session_date.isoformat()
-submit = st.button("Submit Swings")
+if not logs:
+    st.info("No sessions yet. In the scorebook app, tap “Track DK swings”.")
+    st.stop()
 
-if submit:
 
-    new_rows = [
-        {
-            "session_date": session_date_iso,
-            "swing_number": swing_num,
-            "player_id": hitter,
-            "bat_length": bat_length
-        }
-    for swing_num in range(start_swing, end_swing + 1)
-    ]
-    response = db.client.table("dk_sessions").insert(new_rows).execute()
-    st.success(f"Inserted swings {start_swing}–{end_swing}")
+def log_label(log):
+    hitters = len({t['name'] for t in log['turns']})
+    state = "still going" if not log['is_final'] else "saved" if log['matched_at'] else "needs DK file"
+    return f"{log['session_date']}, {hitters} hitters ({state})"
+
+
+# Start on the newest one that still needs a file
+waiting = [i for i, log in enumerate(logs) if log['is_final'] and not log['matched_at']]
+log = st.selectbox("Session", logs, index=waiting[0] if waiting else 0, format_func=log_label)
+if not log['is_final']:
+    st.warning("This session hasn't been finished in the scorebook app, so turns may be missing.")
+if log['matched_at']:
+    st.info("This session has already been saved. Saving it again updates the hitter and bat length on its swings.")
+if not log['turns']:
+    st.write("No hitters were recorded in this session.")
+    st.stop()
+
+#%% Match the DK file
+
+file = st.file_uploader("Diamond Kinetics .csv file, exactly as downloaded", type="csv", key=f"dk_file_{log['client_id']}")
+if file is None:
+    st.dataframe(pd.DataFrame([{
+        'time': pd.Timestamp(t['at']).tz_convert(TIMEZONE).strftime('%-I:%M:%S %p'), 'hitter': names.get(t['player_id'], t['name']), 'bat length': t['bat_length'],
+    } for t in log['turns']]), hide_index=True)
+    st.stop()
+
+try:
+    all_swings = dk.read_dk_file(pd.read_csv(file))
+except ValueError as e:
+    st.error(str(e))
+    st.stop()
+swings = dk.in_session(all_swings, log['turns'], log['ended_at'])
+if swings.empty:
+    st.error("None of the swings in this file are from this session. Check that it's the right file.")
+    st.stop()
+if len(swings) < len(all_swings):
+    st.caption(f"{len(all_swings) - len(swings)} swings in this file are from another time and are left out.")
+
+matches = dk.match_turns(swings['sensor_time_sec'].tolist(), log['turns'])
+found = [(t, m) for t, m in zip(log['turns'], matches) if m['count']]
+empty = [names.get(t['player_id'], t['name']) for t, m in zip(log['turns'], matches) if not m['count']]
+if empty:
+    st.warning(f"No swings found for: {', '.join(empty)}")
+
+#%% Review
+
+st.subheader("Check the match", divider="yellow")
+st.caption("Fix a hitter or bat length here. To move swings between two hitters, change the second one's first swing. "
+           "Add a row if a hitter was never tapped.")
+edited = st.data_editor(
+    pd.DataFrame({
+        'first_swing': [m['first'] + 1 for _, m in found],
+        'hitter': [names.get(t['player_id']) for t, _ in found],
+        'bat_length': pd.array([t['bat_length'] for t, _ in found], dtype='Int64'),
+        'note': [m['note'] if t['player_id'] in names else f"Not on the roster: {t['name']}" for t, m in found],
+    }),
+    column_config={
+        'first_swing': st.column_config.NumberColumn("First swing", min_value=1, max_value=len(swings), step=1, required=True),
+        'hitter': st.column_config.SelectboxColumn("Hitter", options=[LEAVE_OUT, *ids]),
+        'bat_length': st.column_config.NumberColumn("Bat length", min_value=20, max_value=36, step=1),
+        'note': st.column_config.TextColumn("Note", disabled=True, width="large"),
+    },
+    num_rows="dynamic", hide_index=True, width='stretch',
+    key=f"dk_edit_{log['client_id']}_{log['revision']}_{file.file_id}",
+)
+turns = edited.dropna(subset=['first_swing']).sort_values('first_swing').reset_index(drop=True)
+
+# Work out problems before showing the swings, so nothing wrong can be saved
+problem = None
+if turns.empty or turns['first_swing'].iloc[0] != 1:
+    problem = "The first row has to start at swing 1. Use “(Leave out)” as the hitter for swings you don't want."
+elif turns['first_swing'].duplicated().any():
+    problem = "Two rows start at the same swing."
+elif turns['hitter'].isna().any():
+    problem = "Choose a hitter for every row, or “(Leave out)”."
+
+if problem:
+    st.error(problem)
+    st.stop()
+
+turn_of = turns['first_swing'].astype(int).searchsorted(range(1, len(swings) + 1), side='right') - 1
+swings['hitter'] = turns['hitter'].iloc[turn_of].to_numpy()
+swings['bat_length'] = turns['bat_length'].astype('Int64').iloc[turn_of].array
+swings['turn'] = turn_of
+swings['time'] = local(swings['sensor_time_sec'])
+swings['swing'] = range(1, len(swings) + 1)
+swings['pause'] = swings['sensor_time_sec'].diff()
+
+st.dataframe(
+    swings.groupby('turn').agg(
+        hitter=('hitter', 'first'), swings=('swing', 'size'), first=('time', 'first'), last=('time', 'last'),
+        pause=('pause', lambda p: p.iloc[0]), hand_speed=('max_hand_speed', 'mean'), barrel_speed=('max_barrel_speed', 'mean'),
+    ),
+    hide_index=True, width='stretch',
+    column_config={
+        'hitter': "Hitter", 'swings': "Swings",
+        'first': st.column_config.DatetimeColumn("First swing", format="h:mm:ss a", timezone=TIMEZONE),
+        'last': st.column_config.DatetimeColumn("Last swing", format="h:mm:ss a", timezone=TIMEZONE),
+        'pause': st.column_config.NumberColumn("Pause before", format="%d sec"),
+        'hand_speed': st.column_config.NumberColumn("Avg hand speed", format="%.1f"),
+        'barrel_speed': st.column_config.NumberColumn("Avg barrel speed", format="%.1f"),
+    },
+)
+with st.expander("Every swing"):
+    st.dataframe(swings[['swing', 'time', 'pause', 'hitter', 'bat_length', 'max_hand_speed', 'max_barrel_speed']],
+                 hide_index=True, width='stretch',
+                 column_config={'time': st.column_config.DatetimeColumn("time", format="h:mm:ss a", timezone=TIMEZONE)})
+
+#%% Save
+
+keep = swings[swings['hitter'] != LEAVE_OUT].copy()
+no_bat = int(keep['bat_length'].isna().sum())
+if no_bat:
+    st.warning(f"{no_bat} swings have no bat length. You can still save them.")
+if st.button(f"Save {len(keep)} swings", type="primary", disabled=keep.empty):
+    keep['player_id'] = keep['hitter'].map(ids)
+    keep = keep[dk.DK_COLUMNS + ['player_id', 'bat_length']]
+    keep = keep.astype({c: 'Int64' for c in dk.WHOLE_NUMBERS}).astype(object)
+    rows = keep.where(keep.notna(), None).to_dict(orient='records')
+    try:
+        db.client.rpc("dk_log_save_swings", {
+            "p_client_id": log['client_id'], "p_swings": rows, "p_matched_by": st.user.email,
+        }).execute()
+    except Exception as e:
+        st.error(f"Nothing was saved: {getattr(e, 'message', e)}")
+        st.stop()
+    st.session_state["dk_message"] = f"Saved {len(rows)} swings from {log['session_date']}."
     st.rerun()

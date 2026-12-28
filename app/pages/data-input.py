@@ -8,6 +8,7 @@ import math
 from decimal import Decimal
 import os
 from st_supabase_connection import SupabaseConnection
+from db_utils import fetch_all
 
 
 #%% Connect to Supabase
@@ -17,10 +18,7 @@ db = st.connection("supabase",type=SupabaseConnection)
 
 # Function to fetch data from any table
 def fetch_table_data(table_name):
-    response = db.client.table(table_name).select("*").execute()
-
-    # Supabase v2 client: actual rows are in response.data
-    data = response.data
+    data = fetch_all(db.client, table_name)
     if not data:
         st.warning(f"No data returned from table '{table_name}'.")
         return pd.DataFrame()

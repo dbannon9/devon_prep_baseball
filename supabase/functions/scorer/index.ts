@@ -31,6 +31,14 @@ const db = {
       p_revision: b.revision, p_is_final: b.is_final === true, p_document: b.document, p_rows: b.rows,
     }));
   },
+  // deno-lint-ignore no-explicit-any
+  async submitDk(b: any, codeId: number) {
+    return check(await client.rpc('dk_log_submit', {
+      p_client_id: b.client_id, p_code_id: codeId, p_recorded_by: String(b.scorer_name ?? '').slice(0, 80) || null,
+      p_revision: b.revision, p_is_final: b.is_final === true, p_session_date: b.session.date,
+      p_ended_at: b.session.ended_at, p_turns: b.turns,
+    }));
+  },
 };
 
 Deno.serve((req) => handle(req, db));

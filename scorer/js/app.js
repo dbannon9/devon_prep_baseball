@@ -1,4 +1,6 @@
 import { replay } from './engine.js';
+import { isDk } from './dk-submission.js';
+import { dkSummary, dkView, newDkView } from './dk-view.js';
 import { gameView } from './game-view.js';
 import { allDocs, deleteDoc, getDoc, getSetting, saveDoc, setSetting } from './store.js';
 import { onStatus, refreshRoster, savedCode, signIn, startSync, status, syncNow } from './sync.js';
@@ -36,13 +38,14 @@ function signInView(message = '') {
 }
 
 function summary(doc) {
+  if (isDk(doc)) return dkSummary(doc);
   const s = replay(doc.setup, doc.events);
   return { title: `${doc.setup.level} vs ${doc.setup.opponent}`, detail: `${prettyDate(doc.setup.date)} · Devon ${s.score.devon}, ${doc.setup.opponent} ${s.score.opp}${doc.final ? ' · Final' : ` · ${s.half} ${s.inning}`}` };
 }
 
 function download(doc) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
-  h('a', { href: url, download: `game-${doc.setup.date}.json` }).click();
+  h('a', { href: url, download: `${doc.kind || 'game'}-${doc.setup.date}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
@@ -52,11 +55,11 @@ async function homeView() {
   root.replaceChildren(
     h('header', { class: 'top' }, h('h1', {}, 'Devon Prep Scorebook'), syncBadge()),
     h('main', { class: 'narrow' },
-      h('div', { class: 'starts' }, button('Score a game', () => go('#/new-game'), 'primary')),
+      h('div', { class: 'starts' }, button('Score a game', () => go('#/new-game'), 'primary'), button('Track DK swings', () => go('#/new-dk'), 'primary')),
       h('h2', {}, 'On this device'),
       docs.length ? h('ul', { class: 'docs' }, docs.map(d => {
         const { title, detail } = summary(d), sent = (d.syncedRev || 0) >= d.rev;
-        return h('li', {}, button([h('strong', {}, title), h('span', {}, detail), h('small', { class: d.syncError ? 'bad' : '' }, d.syncError || (sent ? (d.final ? 'Sent to coach' : 'Backed up') : 'Saved on this device'))], () => go(`#/game/${d.id}`), 'doc'),
+        return h('li', {}, button([h('strong', {}, title), h('span', {}, detail), h('small', { class: d.syncError ? 'bad' : '' }, d.syncError || (sent ? (d.final ? 'Sent to coach' : 'Backed up') : 'Saved on this device'))], () => go(`#/${d.kind || 'game'}/${d.id}`), 'doc'),
           button('Copy', () => download(d), 'quiet', { 'aria-label': `Save a copy of ${title}` }),
           button('Delete', async () => {
             const warn = sent ? 'This only removes it from this device.' : 'This has NOT been sent yet. Deleting it loses it for good.';
@@ -146,6 +149,11 @@ async function route() {
   if (!(await savedCode())) return signInView();
   const [, page, arg] = location.hash.split('/');
   if (page === 'new-game') return newGameView();
+  if (page === 'new-dk') return newDkView(root, header);
+  if (page === 'dk') {
+    const doc = await getDoc(arg);
+    if (doc) return dkView(doc, root, header);
+  }
   if (page === 'settings') return settingsView();
   if (page === 'game') {
     const doc = await getDoc(arg);

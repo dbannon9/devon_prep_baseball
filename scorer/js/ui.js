@@ -70,7 +70,7 @@ export async function pickPlayer(title, roster, level, { exclude = [], numberOnl
   const mine = rows.filter(p => p.roster === level), rest = rows.filter(p => p.roster !== level);
   return sheet(title, close => {
     const list = ps => h('div', { class: 'player-list' }, ps.map(p => button([h('b', {}, p.num || '–'), ` ${p.name}`], () => close(p))));
-    return [mine.length ? list(mine) : null, rest.length ? h('h3', {}, 'Other players') : null, list(rest),
+    return [mine.length ? list(mine) : null, mine.length && rest.length ? h('h3', {}, 'Other players') : null, list(rest),
       h('h3', {}, 'Not listed?'),
       h('div', { class: 'row' }, h('input', { type: 'text', placeholder: 'Name', 'aria-label': 'Player name', oninput: e => { typed = e.target.value; } }),
         button('Add', () => typed.trim() && close({ key: `x${crypto.randomUUID()}`, id: null, name: typed.trim(), num: '' }), 'primary'))];

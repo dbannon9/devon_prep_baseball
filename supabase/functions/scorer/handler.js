@@ -21,10 +21,23 @@ export async function hashCode(code) {
   return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+const isTime = v => typeof v === 'string' && !Number.isNaN(Date.parse(v));
+
+// A DK hitter log: who had the bat sensor, and from when.
+function badDkLog({ session, turns }) {
+  if (!session || !Array.isArray(turns) || turns.length > 1000) return 'Missing data';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(session.date || '')) return 'Bad date';
+  if (session.ended_at !== null && !isTime(session.ended_at)) return 'Bad time';
+  const ok = t => t && isTime(t.at) && (t.player_id === null || Number.isInteger(t.player_id))
+    && (t.bat_length === null || (Number.isInteger(t.bat_length) && t.bat_length > 0 && t.bat_length < 50));
+  return turns.every(ok) ? null : 'Bad turn';
+}
+
 function badSubmission(b) {
   if (!b || typeof b !== 'object') return 'Empty submission';
   if (!UUID.test(b.client_id || '')) return 'Bad id';
   if (!Number.isInteger(b.revision) || b.revision < 1) return 'Bad revision';
+  if (b.kind === 'dk') return badDkLog(b);
   if (!b.document || !b.rows || typeof b.rows !== 'object') return 'Missing data';
   const head = b.rows.game;
   const list = b.rows.plate_appearances;
@@ -53,7 +66,7 @@ export async function handle(req, db) {
     try { body = JSON.parse(text); } catch { return reply(400, { error: 'Bad JSON' }); }
     const problem = badSubmission(body);
     if (problem) return reply(400, { error: problem });
-    const stored = await db.submit(body, code.id);
+    const stored = await (body.kind === 'dk' ? db.submitDk(body, code.id) : db.submit(body, code.id));
     if (stored === null) return reply(403, { error: 'This was submitted with a different code.' });
     return reply(200, { revision: stored });
   } catch (e) {

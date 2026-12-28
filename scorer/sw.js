@@ -1,11 +1,11 @@
 // Keeps the whole app on the device so it opens with no internet.
 // Bump VERSION whenever any file in scorer/ changes, or devices keep the old one.
 // (tests/scorer/shell.test.mjs checks that FILES is complete.)
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `dp-scorer-${VERSION}`;
 const FILES = [
   './', './index.html', './style.css', './manifest.webmanifest', './icon-180.png', './icon-512.png',
-  './js/app.js', './js/config.js', './js/engine.js', './js/game-view.js',
+  './js/app.js', './js/config.js', './js/dk-submission.js', './js/dk-view.js', './js/engine.js', './js/game-view.js',
   './js/store.js', './js/sync.js', './js/ui.js',
 ];
 
