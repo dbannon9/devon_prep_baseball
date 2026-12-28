@@ -1,0 +1,29 @@
+# Devon Prep Scorebook
+
+Offline scorebook for iPhone and iPad. Plain HTML, CSS and JavaScript, with no build step.
+
+- `js/engine.js`: baseball rules. A game is a list of events, replayed to get the score, bases and database rows.
+- `js/store.js`, `js/sync.js`: saves on the device first, then sends when online.
+- `sw.js`: keeps the app available offline. **Bump `VERSION` in it with every change to this folder**, or devices keep the old version.
+
+Submissions go through `supabase/functions/scorer`, which checks a team code and puts them in `scorer_submissions`.
+A coach approves them on the Scorebook Approvals page, and only then are they written to the stats tables.
+
+Never put real player names or team codes in this repo. It is public.
+
+## Run it locally
+
+    python3 -m http.server 8123        # then open http://localhost:8123/scorer/
+
+## Tests
+
+    node --test tests/scorer/*.mjs
+    python3 -m pytest tests
+
+## Put it online (in this order)
+
+1. Run `sql/2026-12-28_scorer.sql` on the Supabase project.
+2. Deploy the `scorer` edge function with JWT verification off (it checks team codes itself).
+3. In GitHub, Settings > Pages, deploy from `master`, folder `/ (root)`. The app is then at `/devon_prep_baseball/scorer/`.
+4. Reboot the Streamlit app, open Scorebook Approvals and create a code for each level.
+5. On each device, open the app in Safari, Share > Add to Home Screen, open it from the icon and enter the code while online.

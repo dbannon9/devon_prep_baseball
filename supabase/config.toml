@@ -1,0 +1,5 @@
+project_id = "xtmfmfkpgommfdujhvev"
+
+# The function checks team codes itself, so it doesn't need a Supabase login token.
+[functions.scorer]
+verify_jwt = false

@@ -246,6 +246,7 @@ if st.button("Save Game", type="primary", disabled=duplicate or not other_team_n
         'venue': venue,
         'devon_score': devon_final,
         'opponent_score': other_final,
+        'level': dp_team_name,
     }
     game_id = db.client.table("games").insert(new_game).execute().data[0]['id']
     rows = gcp.to_db_rows(pas, game_id)
