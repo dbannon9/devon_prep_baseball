@@ -1,5 +1,7 @@
 // Small DOM helpers. Text always goes in as text nodes, never as HTML.
 
+import { opponentLabel } from './opponents.js';
+
 export function h(tag, props = {}, ...children) {
   const svg = ['svg', 'path', 'rect', 'circle', 'g', 'text', 'line'].includes(tag);
   const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -54,17 +56,36 @@ export const field = (label, input) => h('label', { class: 'field' }, h('span', 
 
 export const LEVELS = ['Varsity', 'Junior Varsity', 'Freshman'];
 
+// Name an opposing player: tap someone seen before, or type a number and/or name.
+// `was` is the player being corrected, if any.
+export function pickOpponent(title, known, { was = {}, throws = false } = {}) {
+  const hand = throws ? 'throws' : 'bats';
+  const f = { num: was.num || '', realName: was.realName || '', [hand]: was[hand]?.[0].toUpperCase() || null };
+  let typedNum = false;
+  return sheet(title, (close, redraw) => {
+    const done = p => close({ key: `o${crypto.randomUUID()}`, id: null, ...p, name: opponentLabel(p.num, p.realName) });
+    const num = () => f.num.trim().replace(/^#/, ''), name = () => f.realName.trim().replace(/\s+/g, ' ');
+    // Someone back with a new number: keep the number just typed.
+    const use = p => done({ num: typedNum && num() && !p.num.startsWith(num()) ? num() : p.num, realName: p.name, bats: p.bats, throws: p.throws });
+    const list = h('div', { class: 'player-list known' });
+    const fill = () => {
+      const n = num(), who = name().toLowerCase();
+      const hits = known.filter(p => (!n && !who) || (n && p.num.startsWith(n)) || (who && p.name.toLowerCase().includes(who)));
+      list.replaceChildren(...hits.map(p => button([h('b', {}, p.num || '–'), ` ${p.name}`], () => use(p))));
+    };
+    const input = (key, props, after) => h('input', { type: 'text', value: f[key], oninput: e => { f[key] = e.target.value; after?.(); fill(); }, ...props });
+    fill();
+    return [h('div', { class: 'who' },
+      field('Number', input('num', { inputmode: 'numeric', maxlength: 4 }, () => { typedNum = true; })),
+      field('Name (optional)', input('realName', { maxlength: 60, autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false' }))),
+    known.length ? [h('h3', {}, 'Seen before'), list] : null,
+    h('div', { class: 'field' }, h('span', {}, throws ? 'Throws' : 'Bats'), choices(throws ? [['R', 'Right'], ['L', 'Left']] : [['R', 'Right'], ['L', 'Left'], ['S', 'Switch']], f[hand], v => { f[hand] = v; redraw(); }, { clear: true })),
+    button('Save', () => done({ num: num(), realName: name(), [hand]: f[hand] }), 'primary wide')];
+  });
+}
+
 // Choose a player. Roster players first (this level, then the rest), or type someone in.
-export async function pickPlayer(title, roster, level, { exclude = [], numberOnly = false, throws = false } = {}) {
-  if (numberOnly) {
-    let num = '', side = null;
-    return sheet(title, (close, redraw) => {
-      const input = h('input', { type: 'text', inputmode: 'numeric', maxlength: 4, placeholder: 'Jersey number', value: num, oninput: e => { num = e.target.value; } });
-      return [field('Jersey number', input),
-        h('div', { class: 'field' }, h('span', {}, throws ? 'Throws' : 'Bats'), choices(throws ? [['R', 'Right'], ['L', 'Left']] : [['R', 'Right'], ['L', 'Left'], ['S', 'Switch']], side, v => { side = v; redraw(); }, { clear: true })),
-        button('Save', () => close({ key: `o${crypto.randomUUID()}`, id: null, num: num.trim(), name: num.trim() ? `#${num.trim()}` : '', [throws ? 'throws' : 'bats']: side }), 'primary wide')];
-    });
-  }
+export async function pickPlayer(title, roster, level, { exclude = [] } = {}) {
   let typed = '';
   const rows = roster.filter(p => !exclude.includes(p.key));
   const mine = rows.filter(p => p.roster === level), rest = rows.filter(p => p.roster !== level);

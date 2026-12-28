@@ -6,7 +6,7 @@ const saved = [];
 const hash = await hashCode('ABCD-EFGH-JKMN');
 const db = {
   findCode: async h => (h === hash ? { id: 1, level: 'Varsity', label: 'V' } : null),
-  roster: async () => [{ id: 1 }],
+  roster: async () => [{ id: 1 }], opponents: async () => [{ name: 'A' }],
   submit: async b => { saved.push(b); return b.revision; },
 };
 const body = { client_id: crypto.randomUUID(), revision: 2, document: {}, rows: { game: { date: '2027-03-01', level: 'Varsity' }, plate_appearances: [] } };
@@ -22,6 +22,13 @@ test('codes ignore case and dashes', async () => {
   assert.deepEqual((await res.json()).players, [{ id: 1 }]);
 });
 test('good submission is stored', async () => { assert.deepEqual(await (await send(body)).json(), { revision: 2 }); });
+test('opposing players are returned, and checked when sent', async () => {
+  const res = await handle(new Request('http://x', { headers: { 'x-team-code': 'ABCDEFGHJKMN' } }), db);
+  assert.deepEqual((await res.json()).opponents, [{ name: 'A' }]);
+  const rows = opponents => ({ ...body, rows: { ...body.rows, opponents } });
+  assert.equal((await send(rows([{ name: 'A', num: '12' }]))).status, 200);
+  for (const bad of ['x', [null], [{ num: '12' }]]) assert.equal((await send(rows(bad))).status, 400);
+});
 test('any team is accepted', async () => {
   for (const level of ['Junior Varsity', 'Freshman']) assert.equal((await send({ ...body, rows: { ...body.rows, game: { date: '2027-03-01', level } } })).status, 200);
 });

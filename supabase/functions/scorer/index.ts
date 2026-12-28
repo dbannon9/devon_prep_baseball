@@ -24,6 +24,7 @@ const db = {
       .gte('grad_year', seniorYear).lte('grad_year', seniorYear + 3).order('last_name')) ?? [];
     return rows.map(({ gc_name_with_number_1: gc, ...p }) => ({ ...p, num: /#(\d+)/.exec(gc ?? '')?.[1] ?? null }));
   },
+  async opponents() { return check(await client.rpc('scorer_opponents')); },
   // deno-lint-ignore no-explicit-any
   async submit(b: any, codeId: number) {
     return check(await client.rpc('scorer_submit', {
