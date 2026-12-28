@@ -123,3 +123,20 @@ def test_total_row_and_formatting():
     assert bs.summarize(log, []).loc[0, ['G', 'PA', 'H']].tolist() == [2, 2, 1]
     assert (bs.format_average(.3125), bs.format_average(1.05), bs.format_percent(.125)) == ('.312', '1.050', '12.5%')
     assert bs.format_average(float('nan')) == '–'
+
+
+def test_season_table_splits_levels_under_their_season():
+    games = [GAME, {**GAME, 'id': 2, 'level': 'Junior Varsity'}, {**GAME, 'id': 3, 'date': '2025-04-01', 'level': 'Junior Varsity'}]
+    pas = [pa(1, 1, 'Single'), pa(2, 1, 'Strikeout'), pa(3, 1, 'Single', game_id=2), pa(4, 1, 'Walk', game_id=3)]
+    log, _ = bs.batting_log(games, pas, [], PLAYERS)
+
+    together = bs.season_table(log, bs.summarize, 2027)
+    assert together[['Season', 'Class', 'Level', 'PA']].values.tolist() == [
+        ['2026', 'Junior', '2 Levels', 3], ['2025', 'Sophomore', 'JV', 1], ['Total', '', '2 Levels', 4]]
+
+    split = bs.season_table(log, bs.summarize, 2027, split_levels=True)
+    assert [s.strip() for s in split['Season']] == ['2026', '2026', '2026', '2025', 'Total']
+    assert split['Level'].tolist() == ['2 Levels', 'Varsity', 'JV', 'JV', '2 Levels']
+    assert split['PA'].tolist() == [3, 2, 1, 1, 4]
+    assert split['BA'].tolist()[:3] == pytest.approx([2 / 3, 1 / 2, 1])
+    bs.style_table(split[['Season', 'Class', 'Level', 'PA', 'BA']]).to_html()
