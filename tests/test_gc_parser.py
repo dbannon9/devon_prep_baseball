@@ -245,6 +245,89 @@ def test_unnamed_runners():
     assert pas[3]['runs_on_play'] == 1
 
 
+# Quirks of the web Plays page (made-up names): non-breaking spaces, a dotted
+# abbreviation, a courtesy runner who scores, a pinch runner for the pitcher,
+# "FC Double Play", and an export that ends with a walk-off passed ball mid at bat.
+QUIRKS = """Bottom 2nd\u00a0-\u00a0Devon Prep Varsity Tide
+G Hall at bat
+ST.J 2 - DVNP 3
+Ball 1, Ball 2, F Ray scores on passed ball.
+Single
+ST.J 2 - DVNP 2
+Lineup changed: Pinch runner F Ray in for pitcher C Brown, In play.
+D Lee singles on a ground ball to left fielder #4, F Ray advances to 3rd.
+Walk
+1 Out
+Ball 1, Ball 2, Ball 3, Ball 4.
+C Brown walks, #12 pitching.
+Fly Out
+1 Out
+In play.
+B Jones flies out to center fielder #4.
+Top 2nd - St. Joe
+FC Double Play
+ST.J 2 - DVNP 2 | 3 Outs
+In play.
+#3 grounds into a double play, shortstop D Lee to second baseman B Jones.
+Bottom 1st - Devon Prep Varsity Tide
+Single
+ST.J 2 - DVNP 2 | 3 Outs
+Ball 1, In play.
+B Jones singles on a line drive to right fielder #9, H Kim scores, A Smith out at home.
+Single
+ST.J 2 - DVNP 1 | 2 Outs
+Lineup changed: Courtesy runner H Kim in for E Fox, In play.
+A Smith singles on a ground ball to shortstop #6, H Kim advances to 2nd.
+Double
+2 Outs
+In play.
+E Fox doubles on a fly ball to left fielder #7.
+Home Run
+ST.J 2 - DVNP 1 | 2 Outs
+In play.
+D Lee homers on a fly ball to left field.
+Strikeout
+2 Outs
+Strike 1 looking, Strike 2 looking, Strike 3 looking.
+C Brown strikes out looking, #12 pitching.
+Strikeout
+1 Out
+Strike 1 looking, Strike 2 looking, Strike 3 looking.
+B Jones strikes out looking, #12 pitching.
+Top 1st - St. Joe
+Home Run
+ST.J 2 - DVNP 0 | 0 Outs
+In play.
+#1 homers on a fly ball to left field, #2 scores.
+Single
+In play.
+#2 singles on a ground ball to left fielder E Fox, C Brown pitching."""
+
+
+def test_web_page_quirks():
+    game = gcp.parse_gc_text(QUIRKS)
+    assert [p.inning_num for p in game.plays][0] == 1 and game.home_team == 'Devon Prep Varsity Tide'
+    assert 'ST.J' in game.abbrevs
+    assert not any('FC Double Play' in w or 'ignored line' in w for w in game.warnings)
+    pas, home, dev, oth = gcp.build_plate_appearances(game, 'DVNP')
+    assert (dev, oth) == (3, 2)
+    assert gcp.build_pitch_events(pas) == []
+
+    # The courtesy runner is tracked under his own name and his run counts.
+    b1 = [pa for pa in pas if pa['inning'] == 'Bottom 1st']
+    assert b1[-2]['events'][-1]['runner_2b_after'] == 'H Kim'
+    assert b1[-1]['runs_on_play'] == 1
+
+    # A pinch runner for the pitcher doesn't become the pitcher.
+    assert all('runner' not in (pa['pitcher_name'] or '') for pa in pas)
+    assert [pa['pitcher_name'] for pa in pas if pa['half'] == 'Bottom'][-2] == '#12'
+
+    # The unfinished at bat is kept (not a PA) so the walk-off run and its pitches count.
+    last = pas[-1]
+    assert (last['result'], last['is_pa'], last['batter_name']) == (gcp.UNFINISHED_AT_BAT, False, 'G Hall')
+    assert last['runs_on_play'] == 1 and sum(e['is_pitch'] for e in last['events']) == 2
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

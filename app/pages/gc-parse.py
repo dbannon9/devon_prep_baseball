@@ -231,12 +231,13 @@ with st.expander("Pitch-by-pitch"):
 
 #%% Save
 
-duplicate = (
-    not games.empty
-    and ((games['date'] == game_date.isoformat()) & (games['opponent_name'] == other_team_name)).any()
-)
+# Varsity and JV often play the same school on the same day, so the level is part of the match.
+same_game = (games['date'] == game_date.isoformat()) & (games['opponent_name'] == other_team_name) if not games.empty else None
+if same_game is not None and 'level' in games:
+    same_game &= games['level'].fillna(dp_team_name) == dp_team_name
+duplicate = same_game is not None and bool(same_game.any())
 if duplicate:
-    st.error(f"A game vs {other_team_name} on {game_date} is already saved. Delete it first if you want to reload it.")
+    st.error(f"A {dp_team_name} game vs {other_team_name} on {game_date} is already saved. Delete it first if you want to reload it.")
 
 if st.button("Save Game", type="primary", disabled=duplicate or not other_team_name or bool(unlinked)):
     new_game = {
