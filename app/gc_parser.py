@@ -220,22 +220,31 @@ def _pitchers_from_sequence(seq):
 
 
 CONTACT_RE = re.compile(r'\b(hard ground ball|ground ball|line drive|fly ball|pop fly|bunt)\b')
-CONTACT_VERBS = {'grounds': 'ground ball', 'flies': 'fly ball', 'lines': 'line drive', 'pops': 'pop fly', 'bunts': 'bunt'}
+CONTACT_VERBS = {'grounds': 'ground ball', 'flies': 'fly ball', 'lines': 'line drive', 'pops': 'pop fly', 'bunts': 'bunt',
+                 'sacrifice fly': 'fly ball', 'sacrifices': 'bunt'}
 CONTACT_VERB_RE = re.compile(rf"\b({'|'.join(CONTACT_VERBS)})\b")
 FIELDER_RE = re.compile(r'\b(pitcher|catcher|first baseman|second baseman|third baseman|shortstop|left fielder|center fielder|right fielder)\b')
+HOMER_FIELD_RE = re.compile(r'\bto (left|center|right) field\b')
 
 
 def batted_ball(description):
     """(contact type, first fielder) from a description, e.g. ('line drive', 'center fielder')."""
     if not description:
         return None, None
-    first_clause = description.split(', ')[0]
+    first_clause, *rest = description.split(', ')
     c = CONTACT_RE.search(first_clause)
     f = FIELDER_RE.search(first_clause)
     # "grounds out to shortstop" has no contact phrase, but the verb says it.
     v = None if c else CONTACT_VERB_RE.search(first_clause)
     contact = c.group(1) if c else CONTACT_VERBS[v.group(1)] if v else None
-    return contact, (f.group(1) if f else None)
+    if contact and not f and rest:
+        # "grounds out, shortstop A Smith to first baseman B Jones": the first name fielded it.
+        f = FIELDER_RE.match(rest[0])
+    if f:
+        return contact, f.group(1)
+    # "homers on a fly ball to center field"
+    over = HOMER_FIELD_RE.search(first_clause)
+    return contact, (f'{over.group(1)} fielder' if over else None)
 
 
 def count_pitches(seq):
