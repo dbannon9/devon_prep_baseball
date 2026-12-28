@@ -25,6 +25,7 @@ GC_PA_RESULTS = [
     'Triple Play', 'Pop Out', 'Hit By Pitch', "Catcher's Interference",
     'Intentional Walk', 'Error', 'Sacrifice Fly', 'Sacrifice Bunt',
     'Sac Fly', 'Sac Bunt', 'Dropped 3rd Strike', 'Infield Fly', 'Batter Out',
+    'FC Double Play',
 ]
 
 INNING_ORDINALS = {
@@ -34,14 +35,17 @@ INNING_ORDINALS = {
 
 # Results that are not plate appearances: the half inning ended on the bases,
 # and the batter comes back up to lead off the next inning.
-NON_PA_RESULTS = {'Runner Out'}
+# The export can end mid at bat ("A Smith at bat" + pitches), e.g. a walk-off
+# run on a passed ball. That's kept as a non-PA play so its pitches and runs count.
+UNFINISHED_AT_BAT = 'Unfinished At Bat'
+NON_PA_RESULTS = {'Runner Out', UNFINISHED_AT_BAT}
 
 HEADER_RE = re.compile(r'^(Top|Bottom) (\d+)(?:st|nd|rd|th) - (.+)$')
-SCORE_RE = re.compile(r'^([A-Z0-9]+) (\d+) - ([A-Z0-9]+) (\d+)$')
+SCORE_RE = re.compile(r'^([A-Z0-9.]+) (\d+) - ([A-Z0-9.]+) (\d+)$')   # "ST.J 3 - DVNP 1" has a dot
 OUTS_RE = re.compile(r'^(\d) Outs?$')
 PITCH_RE = re.compile(r'\b(Ball \d|Strike \d (?:looking|swinging)|Foul(?: tip)?|In play)\b')
 HALF_ENDED_RE = re.compile(r'^Half-inning ended', re.I)
-AT_BAT_RE = re.compile(r' at bat$')
+AT_BAT_RE = re.compile(r'^(?P<name>.+) at bat$')
 # Fallback for result names not in GC_PA_RESULTS: every word capitalized, no punctuation.
 RESULT_LIKE_RE = re.compile(r"^[A-Z][A-Za-z']*(?: [A-Z0-9][A-Za-z']*){0,3}$")
 
@@ -51,9 +55,11 @@ BATTER_RE = re.compile(r'^(#\d+|[A-Z#][^,]*?)\s+(?=[a-z])')
 BLANK_PITCHING_RE = re.compile(r'(?:^|, )pitching\b')
 PITCHING_RE = re.compile(r'(?:^|, )([^,]+?) pitching\b')
 # "Lineup changed: C Brown in at pitcher" / "B Jones in for pitcher C Brown"
+# but not "Pinch runner B Jones in for pitcher C Brown", which puts a runner on base.
+NOT_A_RUNNER = r'(?!(?:Pinch|Courtesy) runner )'
 NEW_PITCHER_RES = [
-    re.compile(r'(?:^|, |: )([^,:]+?) in at pitcher\b'),
-    re.compile(r'(?:^|, |: )([^,:]+?) in for pitcher\b'),
+    re.compile(rf'(?:^|, |: ){NOT_A_RUNNER}([^,:]+?) in at pitcher\b'),
+    re.compile(rf'(?:^|, |: ){NOT_A_RUNNER}([^,:]+?) in for pitcher\b'),
 ]
 
 
@@ -68,6 +74,7 @@ class PlayBlock:
     pitch_sequence: str | None = None
     description: str | None = None
     ended_half_on_bases: bool = False
+    batter: str | None = None         # only for an unfinished at bat, from its "A Smith at bat" line
 
     @property
     def inning(self):
@@ -91,7 +98,9 @@ class ParsedGame:
 
 
 def _clean_lines(text):
-    return [ln.strip() for ln in text.replace('\r\n', '\n').replace('\r', '\n').split('\n') if ln.strip()]
+    # The web page's text uses non-breaking spaces, which would hide the inning headers.
+    text = text.replace('\u00a0', ' ').replace('\r\n', '\n').replace('\r', '\n')
+    return [ln.strip() for ln in text.split('\n') if ln.strip()]
 
 
 def _is_pitch_sequence(line):
@@ -119,21 +128,30 @@ def parse_blocks(text):
     for h in reversed(halves):  # oldest half inning first
         # Split this half inning into plays; each play starts with a result line.
         plays_raw = []
+        at_bat = None
         for line in h['lines']:
-            if line in GC_PA_RESULTS:
+            if not plays_raw and at_bat is None and AT_BAT_RE.match(line):
+                # "A Smith at bat": the export ends mid at bat (newest play comes first).
+                at_bat = AT_BAT_RE.match(line).group('name').strip()
+                plays_raw.append([UNFINISHED_AT_BAT])
+            elif not plays_raw and _is_pitch_sequence(line):
+                continue  # pitches with no "at bat" line before them: nothing to attach them to
+            elif line in GC_PA_RESULTS:
                 plays_raw.append([line])
             elif RESULT_LIKE_RE.match(line):
                 game.warnings.append(f"{h['half']} {h['num']}: treated unknown line {line!r} as a play result; add it to GC_PA_RESULTS if that's right.")
                 plays_raw.append([line])
-            elif not plays_raw and (AT_BAT_RE.search(line) or _is_pitch_sequence(line)):
-                continue  # "A Smith at bat" + its pitches: in-progress PA at the end of the export
             elif plays_raw:
                 plays_raw[-1].append(line)
             else:
                 game.warnings.append(f"{h['half']} {h['num']}: ignored line {line!r}")
 
+        if plays_raw and plays_raw[0] == [UNFINISHED_AT_BAT]:
+            plays_raw.pop(0)  # nothing happened yet in the unfinished at bat
         for raw in reversed(plays_raw):  # oldest play first
             block = PlayBlock(half=h['half'], inning_num=h['num'], batting_team=h['team'], result=raw[0])
+            if raw[0] == UNFINISHED_AT_BAT:
+                block.batter = at_bat
             rest = []
             for line in raw[1:]:
                 if HALF_ENDED_RE.match(line):
@@ -154,7 +172,9 @@ def parse_blocks(text):
                     continue
                 rest.append(line)
 
-            if len(rest) >= 2:
+            if block.result == UNFINISHED_AT_BAT:
+                block.pitch_sequence = ', '.join(rest) or None
+            elif len(rest) >= 2:
                 block.pitch_sequence = ', '.join(rest[:-1])
                 block.description = rest[-1]
             elif len(rest) == 1:
@@ -317,7 +337,7 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
             'devon_batting': devon_batting,
             'result': p.result,
             'is_pa': p.result not in NON_PA_RESULTS,
-            'batter_name': batter_name(p.description) if p.result not in NON_PA_RESULTS else None,
+            'batter_name': p.batter or (batter_name(p.description) if p.result not in NON_PA_RESULTS else None),
             'pitcher_name': pitcher[p.half],
             'pitcher_named': bool(seq_changes or named),
             'outs_before': outs_before,
@@ -338,7 +358,7 @@ def build_plate_appearances(game, devon_abbrev, devon_team_match='Devon'):
     # A "Runner Out" play ends the half inning with the batter still at the
     # plate; that batter leads off his team's next half inning.
     for i, pa in enumerate(pas):
-        if not pa['is_pa']:
+        if not pa['is_pa'] and not pa['batter_name']:
             pa['batter_name'] = next((q['batter_name'] for q in pas[i + 1:] if q['half'] == pa['half'] and q['is_pa']), None)
 
     # Back-fill the starting pitcher for PAs before the first time GC named one.
@@ -555,6 +575,10 @@ BATTER_DEST = {
 
 RUNNER_PATTERNS = [
     # (regex on one clause, action) where action is a base number, 'score', 'out' or 'sub'
+    # "Courtesy runner B Jones in for C Brown", "Pinch runner B Jones in for pitcher C Brown"
+    (re.compile(r'^(?:Lineup changed: )?(?:Courtesy|Pinch) runner (?P<n>.+?) in for (?:pinch runner |runner )?'
+                r'(?:pitcher |catcher |first baseman |second baseman |third baseman |shortstop |left fielder '
+                r'|center fielder |right fielder |designated hitter )?(?P<o>.+)$', re.I), 'sub'),
     (re.compile(r'^(?P<n>.+?) in for (?:pinch runner |runner )?(?P<o>(?!pitcher\b|at\b).+)$'), 'sub'),
     (re.compile(r'^(?P<n>.+?) (?:scores|steals home|advances to home)\b'), 'score'),
     (re.compile(r'^(?P<n>.+?) (?:picked off|caught stealing|thrown out|out)\b'), 'out'),
