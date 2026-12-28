@@ -220,6 +220,8 @@ def _pitchers_from_sequence(seq):
 
 
 CONTACT_RE = re.compile(r'\b(hard ground ball|ground ball|line drive|fly ball|pop fly|bunt)\b')
+CONTACT_VERBS = {'grounds': 'ground ball', 'flies': 'fly ball', 'lines': 'line drive', 'pops': 'pop fly', 'bunts': 'bunt'}
+CONTACT_VERB_RE = re.compile(rf"\b({'|'.join(CONTACT_VERBS)})\b")
 FIELDER_RE = re.compile(r'\b(pitcher|catcher|first baseman|second baseman|third baseman|shortstop|left fielder|center fielder|right fielder)\b')
 
 
@@ -230,7 +232,10 @@ def batted_ball(description):
     first_clause = description.split(', ')[0]
     c = CONTACT_RE.search(first_clause)
     f = FIELDER_RE.search(first_clause)
-    return (c.group(1) if c else None), (f.group(1) if f else None)
+    # "grounds out to shortstop" has no contact phrase, but the verb says it.
+    v = None if c else CONTACT_VERB_RE.search(first_clause)
+    contact = c.group(1) if c else CONTACT_VERBS[v.group(1)] if v else None
+    return contact, (f.group(1) if f else None)
 
 
 def count_pitches(seq):
@@ -506,7 +511,7 @@ def apply_opponent_hands(pas, batter_hands, pitcher_hands):
 PA_TABLE_COLUMNS = [
     'inning', 'batter_id', 'pitcher_id', 'batter_handedness', 'pitcher_handedness', 'result',
     'outs_before', 'outs_after', 'devon_score_before', 'devon_score_after',
-    'other_score_before', 'other_score_after',
+    'other_score_before', 'other_score_after', 'contact_type', 'fielder', 'description',
 ]
 
 

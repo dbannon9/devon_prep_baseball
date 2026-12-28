@@ -37,9 +37,26 @@ NOT_AT_BATS = WALKS | SAC_FLIES | SAC_BUNTS | {'Hit By Pitch', "Catcher's Interf
 FORCED_IN = WALKS | {'Hit By Pitch', "Catcher's Interference"}
 NO_RBI = STRIKEOUTS | {'Error', 'Double Play', 'FC Double Play', 'Triple Play'}
 
-COUNTS = ['PA', 'AB', 'H', '1B', '2B', '3B', 'HR', 'BB', 'IBB', 'HBP', 'K', 'SF', 'SH', 'R', 'RBI', 'SB', 'CS']
+# How a ball was hit. Pop-ups count as fly balls; bunts are left out altogether.
+BALL_TYPES = {'ground ball': 'GB', 'hard ground ball': 'GB', 'line drive': 'LD', 'fly ball': 'FB', 'pop fly': 'FB'}
+TYPE_FROM_RESULT = {'Ground Out': 'GB', "Fielder's Choice": 'GB', 'Line Out': 'LD', 'Fly Out': 'FB', 'Pop Out': 'FB',
+                    'Infield Fly': 'FB', 'Sacrifice Fly': 'FB', 'Sac Fly': 'FB', 'Home Run': 'FB'}
+# Where it was hit, going by who fielded it. Catchers are left out: those balls barely go anywhere.
+LEFT_SIDE = {'third baseman', 'shortstop', 'left fielder'}
+RIGHT_SIDE = {'first baseman', 'second baseman', 'right fielder'}
+MIDDLE = {'pitcher', 'center fielder'}
+
+# batted = every ball hit; typed = we know how; handed = we know the batter's side; located = handed, and we know where
+BATTED_BALL_COUNTS = ['batted', 'typed', 'GB', 'LD', 'FB', 'handed', 'located', 'Pull', 'Cent', 'Oppo']
+# Below this share of known balls, show a blank. Older imports only know the type
+# on outs, and a rate built from outs alone would be wrong, not just rough.
+MIN_KNOWN = 0.8
+
+COUNTS = ['PA', 'AB', 'H', '1B', '2B', '3B', 'HR', 'BB', 'IBB', 'HBP', 'K', 'SF', 'SH', 'R', 'RBI', 'SB', 'CS',
+          *BATTED_BALL_COUNTS]
 COUNTING_COLUMNS = ['G', 'PA', 'H', '1B', '2B', '3B', 'HR', 'BB', 'HBP', 'R', 'RBI', 'SB', 'CS']
-RATE_COLUMNS = ['BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'BB%', 'K%', 'ISO', 'BABIP']
+RATE_COLUMNS = ['BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'BB%', 'K%', 'ISO', 'BABIP',
+                'Pull%', 'Cent%', 'Oppo%']
 LOG_COLUMNS = ['player_id', 'game_id', 'season', 'date', 'level', 'home_away', 'pitcher_hand', *COUNTS, 'woba_points']
 
 CLASS_BY_YEARS_LEFT = {0: 'Senior', 1: 'Junior', 2: 'Sophomore', 3: 'Freshman'}
@@ -89,7 +106,7 @@ def _runners(event, when):
     return {b: _id(event[f'runner_{b}b_{when}_id']) for b in (1, 2, 3)}
 
 
-def _pa_counts(result, season):
+def pa_counts(result, season):
     c = {'PA': 1, 'AB': int(result not in NOT_AT_BATS)}
     if result in HITS:
         c.update({'H': 1, HITS[result]: 1})
@@ -107,6 +124,26 @@ def _pa_counts(result, season):
     weights = woba_weights(season)
     c['woba_points'] = (sum(weights[hit] * c.get(hit, 0) for hit in HITS.values())
                         + weights['uBB'] * (c.get('BB', 0) - c.get('IBB', 0)) + weights['HBP'] * c.get('HBP', 0))
+    return c
+
+
+def batted_ball_counts(pa):
+    """What kind of ball was put in play and which way it went."""
+    result, contact, fielder = pa['result'], pa.get('contact_type'), pa.get('fielder')
+    not_hit = WALKS | STRIKEOUTS | SAC_BUNTS | {'Hit By Pitch', "Catcher's Interference"}
+    if result in not_hit or contact == 'bunt':
+        return {}
+    c = {'batted': 1}
+    kind = BALL_TYPES.get(contact) or TYPE_FROM_RESULT.get(result)
+    if kind:
+        c.update({'typed': 1, kind: 1})
+    hand = pa.get('batter_handedness')
+    if hand in ('R', 'L') and fielder != 'catcher':
+        c['handed'] = 1
+        pull_side = LEFT_SIDE if hand == 'R' else RIGHT_SIDE
+        if fielder in LEFT_SIDE | RIGHT_SIDE | MIDDLE:
+            way = 'Cent' if fielder in MIDDLE else 'Pull' if fielder in pull_side else 'Oppo'
+            c.update({'located': 1, way: 1})
     return c
 
 
@@ -167,7 +204,7 @@ def batting_log(games, plate_appearances, pitches, players):
         events = sorted(events_by_pa.get(pa['id'], []), key=lambda e: e['event_index'])
 
         if pa['is_plate_appearance']:
-            counts = _pa_counts(pa['result'], season)
+            counts = {**pa_counts(pa['result'], season), **batted_ball_counts(pa)}
             counts['RBI'] = _rbi(pa['result'], events[-1] if events else None)
             rows.append({**shared, 'player_id': batter, **counts})
 
@@ -198,21 +235,33 @@ def batting_log(games, plate_appearances, pitches, players):
     return log, unknown_runs
 
 
+def rate(top, bottom):
+    return top / bottom.where(bottom > 0)       # no chances = blank, not zero
+
+
+def add_up(log, by, columns):
+    """Sum `columns` and count games for each group. `by` = [] gives one total row."""
+    groups = by or (lambda _: 0)
+    grouped = log.groupby(groups, sort=False)
+    out = grouped[columns].sum()
+    out.insert(0, 'G', grouped['game_id'].nunique())
+    return out.reset_index(drop=not by)
+
+
+def add_batted_ball_rates(out):
+    for kinds, known, of in ((('GB', 'LD', 'FB'), 'typed', 'batted'), (('Pull', 'Cent', 'Oppo'), 'located', 'handed')):
+        enough = out[known] >= MIN_KNOWN * out[of]
+        for kind in kinds:
+            out[f'{kind}%'] = rate(out[kind], out[known]).where(enough)
+
+
+def babip(out):
+    return rate(out['H'] - out['HR'], out['AB'] - out['K'] - out['HR'] + out['SF'])
+
+
 def summarize(log, by):
     """Counting and rate stats for each group. `by` is a list of log columns; [] gives one total row."""
-    if by:
-        grouped = log.groupby(by, sort=False)
-        out = grouped[[*COUNTS, 'woba_points']].sum()
-        out.insert(0, 'G', grouped['game_id'].nunique())
-        out = out.reset_index()
-    else:
-        out = log[[*COUNTS, 'woba_points']].sum().to_frame().T
-        out.insert(0, 'G', log['game_id'].nunique())
-        out[COUNTS] = out[COUNTS].astype(int)
-
-    def rate(top, bottom):
-        return top / bottom.where(bottom > 0)       # no chances = blank, not zero
-
+    out = add_up(log, by, [*COUNTS, 'woba_points'])
     total_bases = out['1B'] + 2 * out['2B'] + 3 * out['3B'] + 4 * out['HR']
     out['BA'] = rate(out['H'], out['AB'])
     out['OBP'] = rate(out['H'] + out['BB'] + out['HBP'], out['AB'] + out['BB'] + out['HBP'] + out['SF'])
@@ -222,7 +271,8 @@ def summarize(log, by):
     out['BB%'] = rate(out['BB'], out['PA'])
     out['K%'] = rate(out['K'], out['PA'])
     out['ISO'] = out['SLG'] - out['BA']
-    out['BABIP'] = rate(out['H'] - out['HR'], out['AB'] - out['K'] - out['HR'] + out['SF'])
+    out['BABIP'] = babip(out)
+    add_batted_ball_rates(out)
     return out
 
 
@@ -230,6 +280,16 @@ def summarize(log, by):
 
 # App yellow text on a lighter navy than the other rows
 TOTAL_ROW_STYLE = 'background-color: #1b3a6b; color: #f1d71c'
+
+BLANK_NOTE = 'Blank when too many of the balls have no record of it.'
+BATTED_BALL_HELP = {
+    'GB%': f'Ground balls / balls hit, not counting bunts. {BLANK_NOTE}',
+    'LD%': f'Line drives / balls hit, not counting bunts. {BLANK_NOTE}',
+    'FB%': f'Fly balls and pop-ups / balls hit, not counting bunts. {BLANK_NOTE}',
+    'Pull%': f"Balls hit to the batter's own side (left for a righty), by who fielded it. {BLANK_NOTE}",
+    'Cent%': f'Balls fielded by the center fielder or pitcher. {BLANK_NOTE}',
+    'Oppo%': f'Balls hit to the opposite side (right for a righty), by who fielded it. {BLANK_NOTE}',
+}
 
 STAT_HELP = {
     'G': 'Games he batted or ran in. Defense-only games are not counted.',
@@ -249,6 +309,7 @@ STAT_HELP = {
     'K%': 'Strikeouts / plate appearances',
     'ISO': 'Extra-base power: SLG - BA',
     'BABIP': 'Batting average on balls in play: (H - HR) / (AB - K - HR + SF)',
+    **BATTED_BALL_HELP,
 }
 
 
@@ -264,11 +325,19 @@ def format_percent(value):
     return '–' if pd.isna(value) else f'{value:.1%}'
 
 
+def format_innings(outs):
+    """IP is kept as outs so it adds and sorts correctly; 14 outs reads 4.2."""
+    return f'{int(outs) // 3}.{int(outs) % 3}'
+
+
 def _highlight_total(row):
     return [TOTAL_ROW_STYLE if row['Season'] == 'Total' else ''] * len(row)
 
 
 def style_table(df):
     """Format the rates and color the Total row. Numbers stay numbers underneath, so sorting still works."""
-    formats = {c: format_percent if c.endswith('%') else format_average for c in RATE_COLUMNS if c in df.columns}
-    return df.style.format(formats).apply(_highlight_total, axis=1)
+    formats = {c: format_percent for c in df.columns if c.endswith('%')}
+    formats |= {c: format_average for c in ('BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'ISO', 'BABIP') if c in df.columns}
+    if 'IP' in df.columns:
+        formats['IP'] = format_innings
+    return df.style.format(formats, na_rep='–').apply(_highlight_total, axis=1)

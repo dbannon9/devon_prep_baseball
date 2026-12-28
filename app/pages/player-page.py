@@ -4,6 +4,7 @@ import streamlit as st
 from st_supabase_connection import SupabaseConnection
 from db_utils import fetch_all
 import batting_stats
+import pitching_stats
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -104,9 +105,7 @@ current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc
 exclude_low_intent=False
 st.title('Player Summary Page')
 
-playerselectcol, dateselectcol = st.columns(2, gap="medium", border=True)
-
-with playerselectcol:
+with st.container(border=True):
 
     active_players = players_show[players_show['active'] == True]
 
@@ -122,21 +121,35 @@ with playerselectcol:
             format_func=lambda id: player_options[id]
         )
 
-with dateselectcol:
+players_reset = players_show.reset_index()
 
-    players_reset = players_show.reset_index()
+#%% Create Tabs
+# Made up front because the data prep below needs the dates picked inside them
 
+def select_dates(key):
     dates_select = st.date_input("Select Dates",
                                     value=[datetime.today()-relativedelta(months=6),
                                         datetime.today()],
-                                    max_value=datetime.today()+relativedelta(days=1)
+                                    max_value=datetime.today()+relativedelta(days=1),
+                                    key=key
                                     )
-    if len(dates_select)<2:
-        start_date = pd.to_datetime(dates_select[0])
-        end_date = datetime.today()
-    else:
-        start_date = pd.to_datetime(dates_select[0])
-        end_date = pd.to_datetime(dates_select[1])
+    # Mid-change, only the first date is picked
+    end = dates_select[1] if len(dates_select) == 2 else datetime.today()
+    return pd.to_datetime(dates_select[0]), pd.to_datetime(end)
+
+hitting, pitching = st.tabs(["Hitting", "Pitching"])
+
+with hitting:
+    st.header("Hitting Data",divider = "yellow")
+    hitting_results, hitting_underlying = st.tabs(["Results", "Underlying"])
+    with hitting_underlying:
+        hitting_start, hitting_end = select_dates("hitting_dates")
+
+with pitching:
+    st.header("Pitching Data",divider = "yellow")
+    pitching_results, pitching_underlying = st.tabs(["Results", "Underlying"])
+    with pitching_underlying:
+        pitching_start, pitching_end = select_dates("pitching_dates")
 
 #%% Prepare DK Stats
 
@@ -146,8 +159,8 @@ swings['created_date'] = pd.to_datetime(swings['created_date'], errors='coerce')
 dkhit = swings.merge(players_reset,left_on='player_id', right_on='id', how='left')
 player_dkhit = dkhit[dkhit['player_id']==player_select]
 player_dkhit = player_dkhit[
-    (player_dkhit['created_date'] >= pd.to_datetime(start_date)) & 
-    (player_dkhit['created_date'] <= pd.to_datetime(end_date))
+    (player_dkhit['created_date'] >= hitting_start) & 
+    (player_dkhit['created_date'] <= hitting_end)
 ]
 
 # prep percentile data
@@ -255,8 +268,8 @@ raphit = rapsodo_hitting.merge(players_reset,left_on='Player ID', right_on='raps
 player_raphit = raphit[raphit['player_id']==player_select][raphit['ExitVelocity']!="-"]
 player_raphit['Date'] = pd.to_datetime(player_raphit['Date'], errors='coerce')
 player_raphit = player_raphit[
-    (player_raphit['Date'] >= pd.to_datetime(start_date)) & 
-    (player_raphit['Date'] <= pd.to_datetime(end_date))
+    (player_raphit['Date'] >= hitting_start) & 
+    (player_raphit['Date'] <= hitting_end)
 ]
 
 
@@ -297,8 +310,8 @@ def prep_rapsodo_pitching_stats():
     player_rappitch = rappitch[rappitch['player_id']==player_select]
     player_rappitch['Date'] = pd.to_datetime(player_rappitch['Date'], errors='coerce')
     player_rappitch = player_rappitch[
-        (player_rappitch['Date'] >= pd.to_datetime(start_date)) & 
-        (player_rappitch['Date'] <= pd.to_datetime(end_date))
+        (player_rappitch['Date'] >= pitching_start) & 
+        (player_rappitch['Date'] <= pitching_end)
     ]
 
     #low_intent exclusion logic
@@ -417,65 +430,68 @@ def dp_plotly_layout(fig, x_title, y_title, height):
 
 # Kept for five minutes so changing a filter doesn't reload every pitch
 @st.cache_data(ttl=300, show_spinner="Loading game stats...")
-def load_batting_log():
-    tables = [fetch_all(db.client, t) for t in ("games", "plate_appearances", "pitches", "players")]
-    return batting_stats.batting_log(*tables)
+def load_game_logs():
+    games, plate_appearances, pitches, players = [
+        fetch_all(db.client, t) for t in ("games", "plate_appearances", "pitches", "players")]
+    batting, _ = batting_stats.batting_log(games, plate_appearances, pitches, players)
+    return batting, pitching_stats.pitching_log(games, plate_appearances, pitches)
 
-def show_batting_results(player_id, grad_year):
-    log, _ = load_batting_log()
-    log = log[log['player_id'] == player_id]
+def show_results(kind, log, stats, hand_field, hand_label):
+    """Season tables with filters. `stats` is batting_stats or pitching_stats."""
+    log = log[log['player_id'] == player_select]
     if log.empty:
         st.write("No Game Data Available")
         return
 
     # Splits: leaving a filter empty means everything
-    filters = {'level': "Level", 'home_away': "Home / Away", 'pitcher_hand': "Pitcher Hand"}
+    filters = {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label}
+    split_by_hand = False
     for col, (field, label) in zip(st.columns(len(filters)), filters.items()):
-        picked = col.multiselect(label, sorted(log[field].unique()), placeholder="All", key=f"batting_{field}_{player_id}")
+        picked = col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{kind}_{field}_{player_select}")
         if picked:
             log = log[log[field].isin(picked)]
+            split_by_hand = split_by_hand or field == hand_field
     if log.empty:
         st.write("No games match these filters")
         return
 
-    seasons = batting_stats.summarize(log, ['season']).sort_values('season', ascending=False)
+    grad_year = players_show.loc[player_select, 'grad_year']
+    seasons = stats.summarize(log, ['season']).sort_values('season', ascending=False)
     seasons.insert(0, 'Class', [batting_stats.class_in_season(grad_year, s) for s in seasons['season']])
     seasons.insert(0, 'Season', seasons['season'].astype(str))
     if len(seasons) > 1:
-        total = batting_stats.summarize(log, [])
+        total = stats.summarize(log, [])
         total.insert(0, 'Class', '')
         total.insert(0, 'Season', 'Total')
         seasons = pd.concat([seasons, total], ignore_index=True)
 
-    for title, stats in (("Standard", batting_stats.COUNTING_COLUMNS), ("Rates", batting_stats.RATE_COLUMNS)):
+    standard = stats.COUNTING_COLUMNS
+    if kind == "pitching" and split_by_hand:    # a win can't be split between righties and lefties
+        standard = [c for c in standard if c not in stats.GAME_COUNTS]
+
+    for title, columns in (("Rates", stats.RATE_COLUMNS), ("Standard", standard)):
         st.subheader(title, divider="yellow")
         st.dataframe(
-            batting_stats.style_table(seasons[['Season', 'Class', *stats]]),
+            batting_stats.style_table(seasons[['Season', 'Class', *columns]]),
             hide_index=True,
-            column_config={c: st.column_config.Column(help=batting_stats.STAT_HELP[c])
-                           for c in stats if c in batting_stats.STAT_HELP},
+            column_config={c: st.column_config.Column(help=stats.STAT_HELP[c]) for c in columns if c in stats.STAT_HELP},
         )
-    st.caption("All loaded games by season. The date range at the top of the page doesn't apply here.")
 
-#%% Create Hitting and Pitching Tabs
+batting_log, pitching_log = load_game_logs()
 
-hitting, pitching = st.tabs(["Hitting", "Pitching"])
+with hitting_results:
+    show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand")
 
-    #%% Display Hitting Stats
+with pitching_results:
+    show_results("pitching", pitching_log, pitching_stats, 'batter_hand', "Batter Hand")
 
-with hitting:
-    st.header("Hitting Data",divider = "yellow")
-    hitting_results, hitting_underlying = st.tabs(["Results", "Underlying"])
+    #%% Display Hitting Underlying (swing and Rapsodo data)
 
-    #%% Hitting Results (game stats)
-    with hitting_results:
-        show_batting_results(player_select, players_show.loc[player_select, 'grad_year'])
-
-    #%% Hitting Underlying (swing and Rapsodo data)
+with hitting_underlying:
     if len(player_dkhit) == 0 and len(player_raphit) == 0 and len(player_video) == 0:
-        hitting_underlying.write('No swing or Rapsodo data for these dates')
+        st.write('No swing or Rapsodo data for these dates')
     else:
-        hitting_charts, hitting_timelines, hitting_videos = hitting_underlying.tabs(["Charts & Data","Timelines","Video"])
+        hitting_charts, hitting_timelines, hitting_videos = st.tabs(["Charts & Data","Timelines","Video"])
         #%% Hitting Charts
         with hitting_charts:
             # Define custom colormap (blue → black → red)
@@ -603,11 +619,10 @@ with hitting:
                     st.write(f"{row['date']} - {row['view']}:")
                     st.video(row['url'], width=250)
 
-    #%% Display Pitching Stats
+    #%% Display Pitching Underlying (Rapsodo data)
 
-with pitching:
-    
-    st.header("Pitching Data",divider = "yellow")
+with pitching_underlying:
+
     exclude_low_intent = st.toggle("Exclude Low Intent Pitches?",value=True)
     (
         pitch_types_player_rappitch,
