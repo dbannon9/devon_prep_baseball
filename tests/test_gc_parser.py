@@ -119,6 +119,9 @@ def test_pitch_counts():
 def test_batted_ball_and_opponent_hands():
     _, pas, *_ = parse()
     assert (pas[8]['contact_type'], pas[8]['fielder']) == ('ground ball', 'left fielder')
+    assert gcp.batted_ball('A Smith grounds out to shortstop B Jones.') == ('ground ball', 'shortstop')
+    assert gcp.batted_ball('A Smith flies into a double play to center fielder, #5 out at home.') == ('fly ball', 'center fielder')
+    assert gcp.batted_ball('A Smith strikes out swinging, B Jones pitching.') == (None, None)
     gcp.apply_opponent_hands(pas, {'#9': 'S'}, {'#12': 'L'})
     assert pas[0]['batter_handedness'] == 'R'   # switch hitter vs lefty C Brown
     assert pas[1]['pitcher_handedness'] == 'L'
