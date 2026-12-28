@@ -122,6 +122,11 @@ def test_batted_ball_and_opponent_hands():
     assert gcp.batted_ball('A Smith grounds out to shortstop B Jones.') == ('ground ball', 'shortstop')
     assert gcp.batted_ball('A Smith flies into a double play to center fielder, #5 out at home.') == ('fly ball', 'center fielder')
     assert gcp.batted_ball('A Smith strikes out swinging, B Jones pitching.') == (None, None)
+    assert gcp.batted_ball('A Smith grounds out, shortstop B Jones to first baseman C Brown.') == ('ground ball', 'shortstop')
+    assert gcp.batted_ball('A Smith out on sacrifice fly to left fielder B Jones, C Brown scores.') == ('fly ball', 'left fielder')
+    assert gcp.batted_ball('A Smith sacrifices to pitcher B Jones, C Brown advances to 3rd.') == ('bunt', 'pitcher')
+    assert gcp.batted_ball('A Smith homers on a fly ball to center field, B Jones scores.') == ('fly ball', 'center fielder')
+    assert gcp.batted_ball('A Smith hits a ground ball and reaches on an error, B Jones scores.') == ('ground ball', None)
     gcp.apply_opponent_hands(pas, {'#9': 'S'}, {'#12': 'L'})
     assert pas[0]['batter_handedness'] == 'R'   # switch hitter vs lefty C Brown
     assert pas[1]['pitcher_handedness'] == 'L'
