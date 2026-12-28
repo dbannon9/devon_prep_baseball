@@ -237,6 +237,8 @@ if len(player_dkhit) > 0:
             if pd.notna(val) else None
             for day, val in zip(player_date_dk_stats['created_date'], player_date_dk_stats[mean_col])
         ]
+        if metric == 'trigger_to_impact':       # quicker is better, same as the table
+            player_date_dk_stats[pct_col] = 100 - player_date_dk_stats[pct_col]
 
 #%% Prepare Video
 
