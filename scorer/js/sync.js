@@ -3,6 +3,7 @@
 
 import { API_URL } from './config.js';
 import { allDocs, getSetting, markSynced, setSetting } from './store.js';
+import { dkSubmission, isDk } from './dk-submission.js';
 import { replay, toRows } from './engine.js';
 
 export const status = { state: 'idle', pending: 0, message: '' };
@@ -31,6 +32,7 @@ export async function signIn(code) {
 }
 
 export function submission(doc) {
+  if (isDk(doc)) return dkSubmission(doc);
   const rows = toRows(doc.setup, replay(doc.setup, doc.events));
   return {
     client_id: doc.id, revision: doc.rev, scorer_name: doc.scorerName || '',

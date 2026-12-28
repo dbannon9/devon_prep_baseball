@@ -11,6 +11,12 @@ A coach approves them on the Scorebook Approvals page, and only then are they wr
 
 Never put real player names or team codes in this repo. It is public.
 
+## DK bat sensor sessions
+
+"Track DK swings" records who has the sensor, from when, and their bat length (`js/dk-view.js`).
+Logs go to `dk_session_logs`. On the DK Session Tracking page, a coach uploads the DK file as downloaded, checks
+the match (`app/dk_match.py`) and saves the swings.
+
 ## Run it locally
 
     python3 -m http.server 8123        # then open http://localhost:8123/scorer/
@@ -22,7 +28,7 @@ Never put real player names or team codes in this repo. It is public.
 
 ## Put it online (in this order)
 
-1. Run `sql/2026-12-28_scorer.sql` on the Supabase project.
+1. Run `sql/2026-12-28_scorer.sql`, then `sql/2026-12-28_dk_session_logs.sql`, on the Supabase project.
 2. Deploy the `scorer` edge function with JWT verification off (it checks team codes itself).
 3. In GitHub, Settings > Pages, deploy from `master`, folder `/ (root)`. The app is then at `/devon_prep_baseball/scorer/`.
 4. Reboot the Streamlit app, open Scorebook Approvals and create a code for each level.

@@ -2,6 +2,7 @@
 
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from db_utils import fetch_all
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -18,32 +19,8 @@ db = st.connection("supabase",type=SupabaseConnection)
 
 #%% Data Retrieval
 
-def fetch_table_data(table_name, batch_size=1000):
-    all_data = []
-    start = 0
-
-    while True:
-        response = (
-            db.client
-            .table(table_name)
-            .select("*")
-            .range(start, start + batch_size - 1)
-            .execute()
-        )
-
-        batch = response.data
-
-        if not batch:
-            break
-
-        all_data.extend(batch)
-
-        # Move to next batch
-        start += batch_size
-
-        # Stop if last batch was smaller than batch_size
-        if len(batch) < batch_size:
-            break
+def fetch_table_data(table_name):
+    all_data = fetch_all(db.client, table_name)
 
     if not all_data:
         st.warning(f"No data returned from table '{table_name}'.")
