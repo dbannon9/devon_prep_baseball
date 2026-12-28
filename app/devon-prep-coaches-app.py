@@ -110,6 +110,7 @@ else:
         video_upload = st.Page("pages/video-upload-testing.py",title="Video Upload",icon=":material/videocam:")
         glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
         gc_parser = st.Page("pages/gc-parse.py",title="GC Data Load",icon=":material/g_mobiledata_badge:")
+        scorer_approvals = st.Page("pages/scorer-approvals.py",title="Scorebook Approvals",icon=":material/fact_check:")
         nav = st.navigation([
             roster,
             team_leaderboards,
@@ -120,7 +121,8 @@ else:
             data_input,
             video_upload,
             glossary,
-            gc_parser
+            gc_parser,
+            scorer_approvals
         ])
 
 nav.run()
