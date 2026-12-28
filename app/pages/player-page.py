@@ -5,6 +5,7 @@ from st_supabase_connection import SupabaseConnection
 from db_utils import fetch_all
 import batting_stats
 import pitching_stats
+import swing_percentiles
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -107,18 +108,25 @@ st.title('Player Summary Page')
 
 with st.container(border=True):
 
-    active_players = players_show[players_show['active'] == True]
-
-    player_options = dict(zip(active_players.index, active_players['full_name']))
-
     if current_user_type == "Player":
         player_select = users.loc[users['email'] == current_user_email, 'player_id'].iloc[0]
         st.markdown(f"Showing player data for ***{players.loc[players['id'] == player_select, 'full_name'].iloc[0]}***")
     else:
-        player_select = st.selectbox(
+        player_box, toggle_box = st.columns([4, 1], vertical_alignment="bottom")
+
+        def keep_player():      # the list resets when its options change, so remember who was picked
+            st.session_state["kept_player"] = st.session_state.get("player")
+
+        include_inactive = toggle_box.toggle("Include inactive players", key="include_inactive", on_change=keep_player)
+        listed = players_show if include_inactive else players_show[players_show['active']]
+        player_options = listed['full_name'].to_dict()
+        kept = st.session_state.get("kept_player")
+        player_select = player_box.selectbox(
             "Player",
-            options=list(player_options.keys()),
-            format_func=lambda id: player_options[id]
+            options=list(player_options),
+            index=list(player_options).index(kept) if kept in player_options else 0,
+            format_func=lambda id: player_options[id],
+            key="player"
         )
 
 players_reset = players_show.reset_index()
@@ -163,30 +171,22 @@ player_dkhit = player_dkhit[
     (player_dkhit['created_date'] <= hitting_end)
 ]
 
-# prep percentile data
-player_class = players_reset[players_reset['id']==player_select]['class'].iloc[0]
-dk_curves_class = dk_curves[dk_curves['class'] == player_class]
-
-def get_percentile(value, curve_row):
-    percentiles = [1,10,20,30,40,50,60,70,80,90,99]
-    values = [curve_row[f"p_{p}"] for p in percentiles]
-
-    # linear interpolation
-    if value <= values[0]:
-        return percentiles[0]
-    if value >= values[-1]:
-        return percentiles[-1]
-    
-    for i in range(1, len(values)):
-        if value < values[i]:
-            # interpolate between two percentile points
-            lower_p, upper_p = percentiles[i-1], percentiles[i]
-            lower_v, upper_v = values[i-1], values[i]
-            interp = lower_p + (value - lower_v) * (upper_p - lower_p) / (upper_v - lower_v)
-            return round(interp, 1)
-    return None
+# percentiles compare each swing with the grade the player was in that day
+grad_year = players_show.loc[player_select, 'grad_year']
+player_dkhit['grade'] = [swing_percentiles.grade_on(grad_year, day) for day in player_dkhit['created_date']]
 
 if len(player_dkhit) > 0:
+    hit_numeric_cols = [
+        'max_hand_speed',
+        'max_barrel_speed',
+        'trigger_to_impact',
+        'impact_momentum',
+        'attack_angle'
+    ]
+
+    for col in hit_numeric_cols:
+        player_dkhit[col] = pd.to_numeric(player_dkhit[col], errors='coerce')
+
     # Define individual statistics and create dk_df for player page
     hand_speed_avg = round(pd.to_numeric(player_dkhit['max_hand_speed'], errors='coerce').mean(), 1)
     barrel_speed_avg = round(pd.to_numeric(player_dkhit['max_barrel_speed'], errors='coerce').mean(), 1)
@@ -198,16 +198,15 @@ if len(player_dkhit) > 0:
     impact_momentum_std = round(pd.to_numeric(player_dkhit['impact_momentum'], errors='coerce').std(), 1)
     attack_angle_std = round(pd.to_numeric(player_dkhit['attack_angle'], errors='coerce').std(), 1)
     trigger_to_impact_std = round(pd.to_numeric(player_dkhit['trigger_to_impact'], errors='coerce').std(), 1)
-    hs_curve = dk_curves_class[dk_curves_class['metric'] == 'hand_speed'].iloc[0]
-    bs_curve = dk_curves_class[dk_curves_class['metric'] == 'barrel_speed'].iloc[0]
-    im_curve = dk_curves_class[dk_curves_class['metric'] == 'impact_momentum'].iloc[0]
-    aa_curve = dk_curves_class[dk_curves_class['metric'] == 'attack_angle'].iloc[0]
-    ti_curve = dk_curves_class[dk_curves_class['metric'] == 'trigger_to_impact'].iloc[0]
-    hand_speed_pct = get_percentile(hand_speed_avg, hs_curve)
-    barrel_speed_pct = get_percentile(barrel_speed_avg, bs_curve)
-    impact_momentum_pct = get_percentile(impact_momentum_avg, im_curve)
-    attack_angle_pct = get_percentile(attack_angle_avg, aa_curve)
-    trigger_to_impact_pct = 100 - get_percentile(trigger_to_impact_avg, ti_curve)
+    hand_speed_pct, barrel_speed_pct, impact_momentum_pct, attack_angle_pct, trigger_to_impact_pct = [
+        swing_percentiles.average_percentile(player_dkhit, col, metric, dk_curves) for col, metric in (
+            ('max_hand_speed', 'hand_speed'),
+            ('max_barrel_speed', 'barrel_speed'),
+            ('impact_momentum', 'impact_momentum'),
+            ('attack_angle', 'attack_angle'),
+            ('trigger_to_impact', 'trigger_to_impact'))]
+    if trigger_to_impact_pct is not None:       # quicker is better
+        trigger_to_impact_pct = 100 - trigger_to_impact_pct
     dk_df = pd.DataFrame({
         'Metric': ['Hand Speed', 'Barrel Speed', 'Trigger to Impact', 'Impact Momentum', 'Attack Angle'],
         'Avg': [hand_speed_avg, barrel_speed_avg, trigger_to_impact_avg, impact_momentum_avg, attack_angle_avg],
@@ -216,17 +215,6 @@ if len(player_dkhit) > 0:
     })
 
     # Create date-grouped dataset
-
-    hit_numeric_cols = [
-        'max_hand_speed',
-        'max_barrel_speed',
-        'trigger_to_impact',
-        'impact_momentum',
-        'attack_angle'
-    ]
-
-    for col in hit_numeric_cols:
-        player_dkhit[col] = pd.to_numeric(player_dkhit[col], errors='coerce')
 
     player_date_dk_stats = (
         player_dkhit
@@ -239,21 +227,18 @@ if len(player_dkhit) > 0:
     player_date_dk_stats.columns = ['_'.join(col).rstrip('_') for col in player_date_dk_stats.columns.values]
 
 
-    curve_lookup = {
-        'max_hand_speed': dk_curves_class[dk_curves_class['metric'] == 'hand_speed'].iloc[0],
-        'max_barrel_speed': dk_curves_class[dk_curves_class['metric'] == 'barrel_speed'].iloc[0],
-        'trigger_to_impact': dk_curves_class[dk_curves_class['metric'] == 'trigger_to_impact'].iloc[0],
-        'impact_momentum': dk_curves_class[dk_curves_class['metric'] == 'impact_momentum'].iloc[0],
-        'attack_angle': dk_curves_class[dk_curves_class['metric'] == 'attack_angle'].iloc[0]
-    }
-
     for metric in hit_numeric_cols:
         mean_col = f"{metric}_mean"
         pct_col = f"{metric}_pct"
 
-        player_date_dk_stats[pct_col] = player_date_dk_stats[mean_col].apply(
-            lambda val: get_percentile(val, curve_lookup[metric]) if pd.notna(val) else None
-        )
+        player_date_dk_stats[pct_col] = [
+            swing_percentiles.get_percentile(val, swing_percentiles.find_curve(
+                dk_curves, swing_percentiles.grade_on(grad_year, day), metric.removeprefix('max_')))
+            if pd.notna(val) else None
+            for day, val in zip(player_date_dk_stats['created_date'], player_date_dk_stats[mean_col])
+        ]
+        if metric == 'trigger_to_impact':       # quicker is better, same as the table
+            player_date_dk_stats[pct_col] = 100 - player_date_dk_stats[pct_col]
 
 #%% Prepare Video
 
@@ -598,12 +583,13 @@ with hitting_underlying:
                     ),
                 ), secondary_y=True)
 
-                # Set y limits from class curves
-                curve_row = dk_curves_class[
-                    dk_curves_class['metric'] == metric_select.lower().replace(" ", "_")
-                ].iloc[0]
+                # Set y limits from the curves of every grade shown
+                metric_curves = dk_curves[
+                    (dk_curves['metric'] == metric_select.lower().replace(" ", "_"))
+                    & dk_curves['class'].isin(player_dkhit['grade'])
+                ]
                 dp_plotly_layout(fig, "Date", None, height=420)
-                fig.update_yaxes(title_text=metric_select, range=[curve_row["p_1"], curve_row["p_99"]], secondary_y=False)
+                fig.update_yaxes(title_text=metric_select, range=[metric_curves["p_1"].min(), metric_curves["p_99"].max()], secondary_y=False)
                 fig.update_yaxes(title_text="Percentile (%)", range=[1, 99], showgrid=False, secondary_y=True)
                 fig.update_xaxes(tickangle=-45)
                 fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
