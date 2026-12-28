@@ -22,9 +22,12 @@ test('codes ignore case and dashes', async () => {
   assert.deepEqual((await res.json()).players, [{ id: 1 }]);
 });
 test('good submission is stored', async () => { assert.deepEqual(await (await send(body)).json(), { revision: 2 }); });
-test('wrong level or malformed data is refused', async () => {
+test('any team is accepted', async () => {
+  for (const level of ['Junior Varsity', 'Freshman']) assert.equal((await send({ ...body, rows: { ...body.rows, game: { date: '2027-03-01', level } } })).status, 200);
+});
+test('unknown team or malformed data is refused', async () => {
   const n = saved.length;
-  assert.equal((await send({ ...body, rows: { ...body.rows, game: { date: '2027-03-01', level: 'Freshman' } } })).status, 400);
+  assert.equal((await send({ ...body, rows: { ...body.rows, game: { date: '2027-03-01', level: 'Other' } } })).status, 400);
   assert.equal((await send({ ...body, client_id: 'x' })).status, 400);
   assert.equal((await send({ ...body, rows: {} })).status, 400);
   assert.equal(saved.length, n);

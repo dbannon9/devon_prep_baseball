@@ -20,14 +20,16 @@ async function call(code, options = {}) {
   return body;
 }
 
-// Check a team code and keep the roster for offline use.
+// Check the code and keep the roster for offline use.
 export async function signIn(code) {
-  const { level, label, players } = await call(code);
-  const codes = { ...(await getSetting('codes')), [level]: code };
-  await setSetting('codes', codes);
-  await setSetting('level', level);
+  const { label, players } = await call(code);
+  await setSetting('code', code);
   await setSetting('roster', { players, label, fetchedAt: new Date().toISOString() });
-  return level;
+}
+
+// Devices set up before one code covered every team stored one per level.
+export async function savedCode() {
+  return (await getSetting('code')) || Object.values((await getSetting('codes')) || {})[0] || null;
 }
 
 export function submission(doc) {
@@ -45,13 +47,12 @@ export async function syncNow() {
   try {
     do {
       again = false;
-      const codes = (await getSetting('codes')) || {};
+      const code = await savedCode();
       const waiting = (await allDocs()).filter(d => d.rev > (d.syncedRev || 0));
       set({ pending: waiting.length, state: waiting.length ? 'sending' : 'idle', message: '' });
       for (const doc of waiting) {
-        const code = codes[doc.setup.level];
         try {
-          if (!code) throw Object.assign(new Error('Enter this team\'s code again in Settings.'), { status: 401 });
+          if (!code) throw Object.assign(new Error('Enter the code again in Settings.'), { status: 401 });
           await call(code, { method: 'POST', body: JSON.stringify(submission(doc)) });
           await markSynced(doc.id, doc.rev);
           set({ pending: status.pending - 1 });
@@ -79,6 +80,6 @@ export function startSync() {
 }
 
 export async function refreshRoster() {
-  const code = ((await getSetting('codes')) || {})[await getSetting('level')];
+  const code = await savedCode();
   if (code) await signIn(code);
 }
