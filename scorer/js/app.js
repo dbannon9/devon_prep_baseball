@@ -3,8 +3,8 @@ import { isDk } from './dk-submission.js';
 import { dkSummary, dkView, newDkView } from './dk-view.js';
 import { gameView } from './game-view.js';
 import { allDocs, deleteDoc, getDoc, getSetting, saveDoc, setSetting } from './store.js';
-import { onStatus, refreshRoster, signIn, startSync, status, syncNow } from './sync.js';
-import { button, choices, confirmSheet, field, h, pickPlayer, prettyDate, rosterPlayers, toast, today } from './ui.js';
+import { onStatus, refreshRoster, savedCode, signIn, startSync, status, syncNow } from './sync.js';
+import { LEVELS, button, choices, confirmSheet, field, h, pickPlayer, prettyDate, rosterPlayers, toast, today } from './ui.js';
 
 const root = document.getElementById('app');
 const go = hash => { location.hash = hash; };
@@ -28,11 +28,11 @@ function signInView(message = '') {
   const submit = async e => {
     e.preventDefault();
     try { await signIn(code.trim()); go('#/'); route(); }
-    catch (err) { toast(err.status ? err.message : 'You need internet the first time you use a team code.', true); }
+    catch (err) { toast(err.status ? err.message : 'You need internet the first time you use a code.', true); }
   };
   root.replaceChildren(h('main', { class: 'narrow' }, h('h1', {}, 'Devon Prep Scorebook'), message ? h('p', {}, message) : null,
     h('form', { onsubmit: submit, class: 'card' },
-      field('Team code', h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, oninput: e => { code = e.target.value; } })),
+      field('Code', h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, oninput: e => { code = e.target.value; } })),
       h('button', { class: 'primary wide' }, 'Continue'),
       h('p', { class: 'note' }, 'Get this from your coach. You enter it once, while online. After that the app works without internet.'))));
 }
@@ -40,7 +40,7 @@ function signInView(message = '') {
 function summary(doc) {
   if (isDk(doc)) return dkSummary(doc);
   const s = replay(doc.setup, doc.events);
-  return { title: `vs ${doc.setup.opponent}`, detail: `${prettyDate(doc.setup.date)} · Devon ${s.score.devon}, ${doc.setup.opponent} ${s.score.opp}${doc.final ? ' · Final' : ` · ${s.half} ${s.inning}`}` };
+  return { title: `${doc.setup.level} vs ${doc.setup.opponent}`, detail: `${prettyDate(doc.setup.date)} · Devon ${s.score.devon}, ${doc.setup.opponent} ${s.score.opp}${doc.final ? ' · Final' : ` · ${s.half} ${s.inning}`}` };
 }
 
 function download(doc) {
@@ -50,12 +50,11 @@ function download(doc) {
 }
 
 async function homeView() {
-  const [docs, level] = await Promise.all([allDocs(), getSetting('level')]);
+  const docs = await allDocs();
   docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   root.replaceChildren(
     h('header', { class: 'top' }, h('h1', {}, 'Devon Prep Scorebook'), syncBadge()),
     h('main', { class: 'narrow' },
-      h('p', { class: 'level' }, level),
       h('div', { class: 'starts' }, button('Score a game', () => go('#/new-game'), 'primary'), button('Track DK swings', () => go('#/new-dk'), 'primary')),
       h('h2', {}, 'On this device'),
       docs.length ? h('ul', { class: 'docs' }, docs.map(d => {
@@ -71,12 +70,19 @@ async function homeView() {
 }
 
 async function newGameView() {
-  const [level, saved, scorer, last] = await Promise.all([getSetting('level'), getSetting('roster'), getSetting('scorerName'), getSetting(`lineup:${await getSetting('level')}`)]);
+  const [lastLevel, saved, scorer] = await Promise.all([getSetting('level'), getSetting('roster'), getSetting('scorerName')]);
   const roster = rosterPlayers(saved), known = new Map(roster.map(p => [p.key, p]));
   const f = {
-    scorerName: scorer || '', opponent: '', date: today(), isHome: true, gameNumber: 1, venue: '',
-    devon: (last || []).filter(k => known.has(k)).map(k => known.get(k)), pitcher: null, oppCount: 9, oppPitcher: '',
+    level: lastLevel || LEVELS[0], scorerName: scorer || '', opponent: '', date: today(), isHome: true, gameNumber: 1, venue: '',
+    devon: [], pitcher: null, oppCount: 9, oppPitcher: '',
   };
+  // Each team starts from the lineup it used last on this device.
+  async function pickLevel(level) {
+    f.level = level;
+    f.devon = ((await getSetting(`lineup:${level}`)) || []).filter(k => known.has(k)).map(k => known.get(k));
+    f.pitcher = null;
+    draw();
+  }
   const text = (key, props = {}) => h('input', { type: 'text', value: f[key], oninput: e => { f[key] = e.target.value; }, ...props });
 
   async function start() {
@@ -90,12 +96,13 @@ async function newGameView() {
     const doc = {
       id: crypto.randomUUID(), scorerName: f.scorerName.trim(), events: [], redo: [], final: false,
       setup: {
-        level, opponent, date: f.date, isHome: f.isHome, gameNumber: f.gameNumber, venue: f.venue.trim() || (f.isHome ? 'Devon Prep' : opponent),
+        level: f.level, opponent, date: f.date, isHome: f.isHome, gameNumber: f.gameNumber, venue: f.venue.trim() || (f.isHome ? 'Devon Prep' : opponent),
         lineups: { devon: f.devon, opp }, pitchers: { devon: f.pitcher, opp: { key: 'op', id: null, num, name: num ? `#${num}` : '', fallback: 'Pitcher 1' } },
       },
     };
     await setSetting('scorerName', doc.scorerName);
-    await setSetting(`lineup:${level}`, f.devon.map(p => p.key));
+    await setSetting('level', f.level);
+    await setSetting(`lineup:${f.level}`, f.devon.map(p => p.key));
     await saveDoc(doc);
     go(`#/game/${doc.id}`);
   }
@@ -104,6 +111,7 @@ async function newGameView() {
     const swap = (i, j) => { [f.devon[i], f.devon[j]] = [f.devon[j], f.devon[i]]; draw(); };
     root.replaceChildren(header('New game'), h('main', { class: 'narrow form' },
       h('div', { class: 'card' },
+        h('div', { class: 'field' }, h('span', {}, 'Team'), choices(LEVELS, f.level, v => { if (v !== f.level) pickLevel(v); })),
         field('Your name', text('scorerName')), field('Opponent', text('opponent')),
         field('Date', h('input', { type: 'date', value: f.date, onchange: e => { f.date = e.target.value || today(); } })),
         h('div', { class: 'field' }, h('span', {}, 'Devon Prep is'), choices([[true, 'Home'], [false, 'Away']], f.isHome, v => { f.isHome = v; draw(); })),
@@ -114,32 +122,31 @@ async function newGameView() {
           button('↑', () => swap(i, i - 1), '', { disabled: i === 0, 'aria-label': `Move ${p.name} up` }), button('↓', () => swap(i, i + 1), '', { disabled: i === f.devon.length - 1, 'aria-label': `Move ${p.name} down` }),
           button('Remove', () => { f.devon.splice(i, 1); draw(); })))),
         button(`Add batter ${f.devon.length + 1}`, async () => {
-          const p = await pickPlayer(`Batting ${f.devon.length + 1}`, roster, level, { exclude: f.devon.map(x => x.key) });
+          const p = await pickPlayer(`Batting ${f.devon.length + 1}`, roster, f.level, { exclude: f.devon.map(x => x.key) });
           if (p) { f.devon.push(p); draw(); }
         }, 'wide'),
         h('h3', {}, 'Starting pitcher'),
-        button(f.pitcher ? f.pitcher.name : 'Choose pitcher', async () => { const p = await pickPlayer('Starting pitcher', roster, level); if (p) { f.pitcher = p; draw(); } }, 'wide')),
+        button(f.pitcher ? f.pitcher.name : 'Choose pitcher', async () => { const p = await pickPlayer('Starting pitcher', roster, f.level); if (p) { f.pitcher = p; draw(); } }, 'wide')),
       h('div', { class: 'card' }, h('h2', {}, f.opponent || 'Opponent'),
         h('div', { class: 'field' }, h('span', {}, 'Batters in their lineup'), choices([8, 9, 10, 11, 12], f.oppCount, v => { f.oppCount = v; draw(); })),
         field('Starting pitcher’s number (optional)', text('oppPitcher', { inputmode: 'numeric' })),
         h('p', { class: 'note' }, 'You can fill in batters’ numbers as they come up.')),
       button('Start scoring', start, 'primary wide')));
   }
-  draw();
+  await pickLevel(f.level);
 }
 
 async function settingsView() {
-  const [codes, level, saved] = await Promise.all([getSetting('codes'), getSetting('level'), getSetting('roster')]);
+  const saved = await getSetting('roster');
   root.replaceChildren(header('Settings'), h('main', { class: 'narrow' },
-    h('div', { class: 'card' }, h('h2', {}, 'Team'),
-      choices(Object.keys(codes || {}), level, async v => { await setSetting('level', v); settingsView(); }),
-      button('Enter another team code', () => signInView(), 'wide')),
+    h('div', { class: 'card' }, h('h2', {}, 'Code'),
+      button('Enter a new code', () => signInView(), 'wide')),
     h('div', { class: 'card' }, h('h2', {}, 'Roster'), h('p', {}, `${saved?.players.length || 0} players, updated ${saved ? new Date(saved.fetchedAt).toLocaleString() : 'never'}.`),
       button('Update roster', async () => { try { await refreshRoster(); toast('Roster updated.'); settingsView(); } catch (e) { toast(e.status ? e.message : 'You need internet to update the roster.', true); } }, 'wide'))));
 }
 
 async function route() {
-  if (!(await getSetting('level'))) return signInView();
+  if (!(await savedCode())) return signInView();
   const [, page, arg] = location.hash.split('/');
   if (page === 'new-game') return newGameView();
   if (page === 'new-dk') return newDkView(root, header);

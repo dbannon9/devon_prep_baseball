@@ -1,12 +1,13 @@
 // The only door between the scorer app and the database. It can do two things
-// for a device with a valid team code: return the roster, and store a
+// for a device with a valid access code: return the roster, and store a
 // submission for a coach to review. `db` is injected so tests can fake it.
 
+const LEVELS = ['Varsity', 'Junior Varsity', 'Freshman'];
 const MAX_BYTES = 3_000_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CORS = {
-  'access-control-allow-origin': '*', // the team code is the gate, not the origin
+  'access-control-allow-origin': '*', // the access code is the gate, not the origin
   'access-control-allow-headers': 'content-type, x-team-code',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
 };
@@ -32,7 +33,7 @@ function badDkLog({ session, turns }) {
   return turns.every(ok) ? null : 'Bad turn';
 }
 
-function badSubmission(b, code) {
+function badSubmission(b) {
   if (!b || typeof b !== 'object') return 'Empty submission';
   if (!UUID.test(b.client_id || '')) return 'Bad id';
   if (!Number.isInteger(b.revision) || b.revision < 1) return 'Bad revision';
@@ -42,7 +43,7 @@ function badSubmission(b, code) {
   const list = b.rows.plate_appearances;
   if (!head || !Array.isArray(list)) return 'Missing data';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(head.date || '')) return 'Bad date';
-  if (head.level !== code.level) return `This code is for ${code.level}`;
+  if (!LEVELS.includes(head.level)) return 'Bad team';
   return null;
 }
 
@@ -51,10 +52,11 @@ export async function handle(req, db) {
   try {
     const given = req.headers.get('x-team-code') || '';
     const code = given ? await db.findCode(await hashCode(given)) : null;
-    if (!code) return reply(401, { error: 'That team code is not valid.' });
+    if (!code) return reply(401, { error: 'That code is not valid.' });
 
     if (req.method === 'GET') {
-      return reply(200, { level: code.level, label: code.label, players: await db.roster() });
+      // `level` is only for app versions from before one code covered every team.
+      return reply(200, { level: code.level ?? 'Varsity', label: code.label, players: await db.roster() });
     }
     if (req.method !== 'POST') return reply(405, { error: 'Not allowed' });
 
@@ -62,7 +64,7 @@ export async function handle(req, db) {
     if (text.length > MAX_BYTES) return reply(413, { error: 'Too large' });
     let body;
     try { body = JSON.parse(text); } catch { return reply(400, { error: 'Bad JSON' }); }
-    const problem = badSubmission(body, code);
+    const problem = badSubmission(body);
     if (problem) return reply(400, { error: problem });
     const stored = await (body.kind === 'dk' ? db.submitDk(body, code.id) : db.submit(body, code.id));
     if (stored === null) return reply(403, { error: 'This was submitted with a different code.' });

@@ -1,5 +1,5 @@
 -- Hitter logs for the DK bat sensor: who had it, from when, with what bat.
--- Run after 2026-12-28_scorer.sql (uses its team codes).
+-- Run after 2026-12-28_scorer.sql (uses its access codes).
 --
 -- Flow: device -> scorer edge function -> dk_session_logs
 --       -> a coach uploads the DK file on the DK Session Tracking page and checks the match -> swings

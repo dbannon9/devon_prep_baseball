@@ -10,8 +10,6 @@ from st_supabase_connection import SupabaseConnection
 #%% Connect to Supabase
 db = st.connection("supabase", type=SupabaseConnection)
 
-LEVELS = ['Varsity', 'Junior Varsity', 'Freshman']
-
 #%% Data Retrieval
 
 submissions = (
@@ -19,7 +17,7 @@ submissions = (
     .select("client_id, code_id, scorer_name, revision, is_final, rows, updated_at, approved_revision, rejected_at")
     .order("updated_at", desc=True).limit(100).execute().data or []
 )
-codes = db.client.table("scorer_codes").select("id, label, level, active, created_at").order("id").execute().data or []
+codes = db.client.table("scorer_codes").select("id, label, active, created_at").order("id").execute().data or []
 code_labels = {c['id']: c['label'] for c in codes}
 players = db.client.table("players").select("id, first_name, last_name").execute().data or []
 names = {p['id']: f"{p['first_name']} {p['last_name']}" for p in players}
@@ -94,25 +92,24 @@ if done:
         for s in done:
             st.write(f"{'Rejected' if s['rejected_at'] else 'Approved'}: {title(s)}")
 
-#%% Team codes
+#%% Access codes
 
-st.subheader("Team codes", divider="yellow")
-st.caption("A device needs a code to load the roster and send games. Turn a code off if it gets shared or a device is lost.")
+st.subheader("Access codes", divider="yellow")
+st.caption("A device needs a code to load the roster and send games. Any code works for every team. Turn a code off if it gets shared or a device is lost.")
 for c in codes:
     label, toggle = st.columns([4, 1])
-    label.write(f"**{c['label']}** ({c['level']}){'' if c['active'] else ', off'}")
+    label.write(f"**{c['label']}**{'' if c['active'] else ', off'}")
     if toggle.button("Turn off" if c['active'] else "Turn on", key=f"code{c['id']}"):
         db.client.table("scorer_codes").update({"active": not c['active']}).eq("id", c['id']).execute()
         st.rerun()
 
 with st.form("new_code", clear_on_submit=True):
-    new_label = st.text_input("Name", placeholder="JV iPad")
-    new_level = st.selectbox("Level", LEVELS)
+    new_label = st.text_input("Name", placeholder="Dugout iPad")
     if st.form_submit_button("Create code") and new_label.strip():
         # No 0/O or 1/I/L, so it's easy to type. 12 characters is far too many to guess.
         raw = ''.join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(12))
         db.client.table("scorer_codes").insert({
-            "label": new_label.strip(), "level": new_level, "code_hash": hashlib.sha256(raw.encode()).hexdigest(),
+            "label": new_label.strip(), "code_hash": hashlib.sha256(raw.encode()).hexdigest(),
         }).execute()
         st.session_state["new_scorer_code"] = (new_label.strip(), '-'.join(raw[i:i + 4] for i in (0, 4, 8)))
         st.rerun()

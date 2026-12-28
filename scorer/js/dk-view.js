@@ -16,7 +16,7 @@ export function dkSummary(doc) {
 }
 
 export async function newDkView(root, header) {
-  const [level, saved, name, last] = await Promise.all([getSetting('level'), getSetting('roster'), getSetting('scorerName'), getSetting('dk:order')]);
+  const [saved, name, last] = await Promise.all([getSetting('roster'), getSetting('scorerName'), getSetting('dk:order')]);
   const roster = rosterPlayers(saved), known = new Map(roster.map(p => [p.key, p]));
   let scorerName = name || '';
   const order = (last || []).filter(k => known.has(k)).map(k => known.get(k));
@@ -25,7 +25,7 @@ export async function newDkView(root, header) {
     if (!scorerName.trim()) return toast('Enter your name.', true);
     if (!order.length) return toast('Add at least one hitter.', true);
     const doc = {
-      id: crypto.randomUUID(), kind: 'dk', scorerName: scorerName.trim(), setup: { level, date: today() },
+      id: crypto.randomUUID(), kind: 'dk', scorerName: scorerName.trim(), setup: { date: today() },
       order, turns: [], final: false, endedAt: null,
     };
     await setSetting('scorerName', doc.scorerName);
@@ -43,7 +43,7 @@ export async function newDkView(root, header) {
           button('↓', () => swap(i, i + 1), '', { disabled: i === order.length - 1, 'aria-label': `Move ${p.name} down` }),
           button('Remove', () => { order.splice(i, 1); draw(); }, '', { 'aria-label': `Remove ${p.name}` })))),
         button(`Add hitter ${order.length + 1}`, async () => {
-          const p = await pickPlayer(`Hitter ${order.length + 1}`, roster, level, { exclude: order.map(x => x.key) });
+          const p = await pickPlayer(`Hitter ${order.length + 1}`, roster, null, { exclude: order.map(x => x.key) });
           if (p) { order.push(p); draw(); }
         }, 'wide')),
       button('Start session', start, 'primary wide')));
@@ -91,7 +91,7 @@ export async function dkView(doc, root, header) {
     return commit(d => { d.turns.find(t => t.id === turn.id).bat = bat; });
   }
   async function add(then) {
-    const p = await pickPlayer('Add hitter', roster, doc.setup.level, { exclude: doc.order.map(x => x.key) });
+    const p = await pickPlayer('Add hitter', roster, null, { exclude: doc.order.map(x => x.key) });
     if (!p) return;
     await commit(d => { d.order.push(p); });
     then?.(p);
