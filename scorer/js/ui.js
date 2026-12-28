@@ -52,6 +52,8 @@ export function choices(options, value, onpick, { clear = false, cls = '' } = {}
 
 export const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
 
+export const LEVELS = ['Varsity', 'Junior Varsity', 'Freshman'];
+
 // Choose a player. Roster players first (this level, then the rest), or type someone in.
 export async function pickPlayer(title, roster, level, { exclude = [], numberOnly = false, throws = false } = {}) {
   if (numberOnly) {
