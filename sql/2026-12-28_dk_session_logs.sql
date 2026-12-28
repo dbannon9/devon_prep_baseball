@@ -25,7 +25,7 @@ create index dk_session_logs_code_id_idx on public.dk_session_logs (code_id);
 alter table public.dk_session_logs enable row level security;
 
 -- Store a log. Same rules as scorer_submit: older revisions never overwrite
--- newer ones, and a code can't touch another code's log.
+-- newer ones, and a device that gets a new code can still resend.
 create function public.dk_log_submit(
     p_client_id uuid, p_code_id bigint, p_recorded_by text, p_revision integer,
     p_is_final boolean, p_session_date date, p_ended_at timestamptz, p_turns jsonb
@@ -37,12 +37,11 @@ begin
         (client_id, code_id, recorded_by, revision, is_final, session_date, ended_at, turns)
     values (p_client_id, p_code_id, p_recorded_by, p_revision, p_is_final, p_session_date, p_ended_at, p_turns)
     on conflict (client_id) do update
-        set recorded_by = excluded.recorded_by, revision = excluded.revision, is_final = excluded.is_final,
+        set code_id = excluded.code_id, recorded_by = excluded.recorded_by, revision = excluded.revision, is_final = excluded.is_final,
             session_date = excluded.session_date, ended_at = excluded.ended_at, turns = excluded.turns, updated_at = now()
-        where s.revision < excluded.revision and s.code_id = excluded.code_id;
-    select revision into stored from public.dk_session_logs
-        where client_id = p_client_id and code_id = p_code_id;
-    return stored;   -- null when the log belongs to another code
+        where s.revision < excluded.revision;
+    select revision into stored from public.dk_session_logs where client_id = p_client_id;
+    return stored;
 end $$;
 
 -- Save checked swings and mark the log as matched, all or nothing. Saving the

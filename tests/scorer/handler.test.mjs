@@ -31,13 +31,13 @@ test('wrong level or malformed data is refused', async () => {
 });
 
 const turn = { at: '2027-01-15T21:03:00Z', player_id: 4, name: 'A Hitter', bat_length: 33 };
-const log = { kind: 'dk', client_id: crypto.randomUUID(), revision: 1, session: { date: '2027-01-15', level: 'Varsity', ended_at: null }, turns: [turn] };
+const log = { kind: 'dk', client_id: crypto.randomUUID(), revision: 1, session: { date: '2027-01-15', ended_at: null }, turns: [turn] };
 test('DK logs are checked and kept apart from games', async () => {
   const n = saved.length, logs = [];
   db.submitDk = async b => { logs.push(b); return b.revision; };
   assert.equal((await send(log)).status, 200);
   assert.equal((await send({ ...log, turns: [{ ...turn, player_id: null, bat_length: null }] })).status, 200);
-  for (const bad of [{ turns: null }, { session: null }, { session: { ...log.session, level: 'Freshman' } },
+  for (const bad of [{ turns: null }, { session: null }, { session: { ...log.session, date: 'x' } },
     { turns: [{ ...turn, at: 'soon' }] }, { turns: [{ ...turn, bat_length: 'x' }] }, { turns: [null] }]) {
     assert.equal((await send({ ...log, ...bad })).status, 400);
   }
