@@ -3,6 +3,7 @@
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
 from db_utils import fetch_all
+import batting_stats
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -412,6 +413,50 @@ def dp_plotly_layout(fig, x_title, y_title, height):
     return fig
 
 
+#%% Game Results
+
+# Kept for five minutes so changing a filter doesn't reload every pitch
+@st.cache_data(ttl=300, show_spinner="Loading game stats...")
+def load_batting_log():
+    tables = [fetch_all(db.client, t) for t in ("games", "plate_appearances", "pitches", "players")]
+    return batting_stats.batting_log(*tables)
+
+def show_batting_results(player_id, grad_year):
+    log, _ = load_batting_log()
+    log = log[log['player_id'] == player_id]
+    if log.empty:
+        st.write("No Game Data Available")
+        return
+
+    # Splits: leaving a filter empty means everything
+    filters = {'level': "Level", 'home_away': "Home / Away", 'pitcher_hand': "Pitcher Hand"}
+    for col, (field, label) in zip(st.columns(len(filters)), filters.items()):
+        picked = col.multiselect(label, sorted(log[field].unique()), placeholder="All", key=f"batting_{field}_{player_id}")
+        if picked:
+            log = log[log[field].isin(picked)]
+    if log.empty:
+        st.write("No games match these filters")
+        return
+
+    seasons = batting_stats.summarize(log, ['season']).sort_values('season', ascending=False)
+    seasons.insert(0, 'Class', [batting_stats.class_in_season(grad_year, s) for s in seasons['season']])
+    seasons.insert(0, 'Season', seasons['season'].astype(str))
+    if len(seasons) > 1:
+        total = batting_stats.summarize(log, [])
+        total.insert(0, 'Class', '')
+        total.insert(0, 'Season', 'Total')
+        seasons = pd.concat([seasons, total], ignore_index=True)
+
+    for title, stats in (("Standard", batting_stats.COUNTING_COLUMNS), ("Rates", batting_stats.RATE_COLUMNS)):
+        st.subheader(title, divider="yellow")
+        st.dataframe(
+            batting_stats.style_table(seasons[['Season', 'Class', *stats]]),
+            hide_index=True,
+            column_config={c: st.column_config.Column(help=batting_stats.STAT_HELP[c])
+                           for c in stats if c in batting_stats.STAT_HELP},
+        )
+    st.caption("All loaded games by season. The date range at the top of the page doesn't apply here.")
+
 #%% Create Hitting and Pitching Tabs
 
 hitting, pitching = st.tabs(["Hitting", "Pitching"])
@@ -420,10 +465,17 @@ hitting, pitching = st.tabs(["Hitting", "Pitching"])
 
 with hitting:
     st.header("Hitting Data",divider = "yellow")
+    hitting_results, hitting_underlying = st.tabs(["Results", "Underlying"])
+
+    #%% Hitting Results (game stats)
+    with hitting_results:
+        show_batting_results(player_select, players_show.loc[player_select, 'grad_year'])
+
+    #%% Hitting Underlying (swing and Rapsodo data)
     if len(player_dkhit) == 0 and len(player_raphit) == 0 and len(player_video) == 0:
-        st.write('No Hitting Data Available')
+        hitting_underlying.write('No swing or Rapsodo data for these dates')
     else:
-        hitting_charts, hitting_timelines, hitting_videos = st.tabs(["Charts & Data","Timelines","Video"])
+        hitting_charts, hitting_timelines, hitting_videos = hitting_underlying.tabs(["Charts & Data","Timelines","Video"])
         #%% Hitting Charts
         with hitting_charts:
             # Define custom colormap (blue → black → red)
