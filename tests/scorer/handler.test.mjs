@@ -9,7 +9,7 @@ const db = {
   roster: async () => [{ id: 1 }],
   submit: async b => { saved.push(b); return b.revision; },
 };
-const body = { client_id: crypto.randomUUID(), kind: 'game', revision: 2, document: {}, rows: { game: { date: '2027-03-01', level: 'Varsity' }, plate_appearances: [] } };
+const body = { client_id: crypto.randomUUID(), revision: 2, document: {}, rows: { game: { date: '2027-03-01', level: 'Varsity' }, plate_appearances: [] } };
 const send = (b, code = 'ABCD-EFGH-JKMN') => handle(new Request('http://x', { method: 'POST', headers: { 'x-team-code': code }, body: JSON.stringify(b) }), db);
 
 test('no code or a wrong code gets nothing', async () => {

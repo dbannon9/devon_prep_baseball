@@ -5,7 +5,7 @@ const VERSION = 'v1';
 const CACHE = `dp-scorer-${VERSION}`;
 const FILES = [
   './', './index.html', './style.css', './manifest.webmanifest', './icon-180.png', './icon-512.png',
-  './js/app.js', './js/chart.js', './js/chart-view.js', './js/config.js', './js/engine.js', './js/game-view.js',
+  './js/app.js', './js/config.js', './js/engine.js', './js/game-view.js',
   './js/store.js', './js/sync.js', './js/ui.js',
 ];
 

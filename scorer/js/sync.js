@@ -4,7 +4,6 @@
 import { API_URL } from './config.js';
 import { allDocs, getSetting, markSynced, setSetting } from './store.js';
 import { replay, toRows } from './engine.js';
-import { toChartRows } from './chart.js';
 
 export const status = { state: 'idle', pending: 0, message: '' };
 const listeners = new Set();
@@ -32,9 +31,9 @@ export async function signIn(code) {
 }
 
 export function submission(doc) {
-  const rows = doc.kind === 'game' ? toRows(doc.setup, replay(doc.setup, doc.events)) : toChartRows(doc);
+  const rows = toRows(doc.setup, replay(doc.setup, doc.events));
   return {
-    client_id: doc.id, kind: doc.kind, revision: doc.rev, scorer_name: doc.scorerName || '',
+    client_id: doc.id, revision: doc.rev, scorer_name: doc.scorerName || '',
     is_final: !!doc.final, document: doc, rows,
   };
 }
@@ -50,7 +49,7 @@ export async function syncNow() {
       const waiting = (await allDocs()).filter(d => d.rev > (d.syncedRev || 0));
       set({ pending: waiting.length, state: waiting.length ? 'sending' : 'idle', message: '' });
       for (const doc of waiting) {
-        const code = codes[doc.kind === 'game' ? doc.setup.level : doc.level];
+        const code = codes[doc.setup.level];
         try {
           if (!code) throw Object.assign(new Error('Enter this team\'s code again in Settings.'), { status: 401 });
           await call(code, { method: 'POST', body: JSON.stringify(submission(doc)) });

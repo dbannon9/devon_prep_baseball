@@ -1,4 +1,3 @@
-import { chartView } from './chart-view.js';
 import { replay } from './engine.js';
 import { gameView } from './game-view.js';
 import { allDocs, deleteDoc, getDoc, getSetting, saveDoc, setSetting } from './store.js';
@@ -37,14 +36,13 @@ function signInView(message = '') {
 }
 
 function summary(doc) {
-  if (doc.kind === 'chart') return { title: doc.context === 'game' ? `Chart vs ${doc.opponent}` : 'Practice chart', detail: `${prettyDate(doc.date)} · ${doc.pitches.length} pitches` };
   const s = replay(doc.setup, doc.events);
   return { title: `vs ${doc.setup.opponent}`, detail: `${prettyDate(doc.setup.date)} · Devon ${s.score.devon}, ${doc.setup.opponent} ${s.score.opp}${doc.final ? ' · Final' : ` · ${s.half} ${s.inning}`}` };
 }
 
 function download(doc) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
-  h('a', { href: url, download: `${doc.kind}-${doc.kind === 'game' ? doc.setup.date : doc.date}.json` }).click();
+  h('a', { href: url, download: `game-${doc.setup.date}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
@@ -55,11 +53,11 @@ async function homeView() {
     h('header', { class: 'top' }, h('h1', {}, 'Devon Prep Scorebook'), syncBadge()),
     h('main', { class: 'narrow' },
       h('p', { class: 'level' }, level),
-      h('div', { class: 'starts' }, button('Score a game', () => go('#/new-game'), 'primary'), button('Chart a game', () => go('#/new-chart/game')), button('Chart practice', () => go('#/new-chart/practice'))),
+      h('div', { class: 'starts' }, button('Score a game', () => go('#/new-game'), 'primary')),
       h('h2', {}, 'On this device'),
       docs.length ? h('ul', { class: 'docs' }, docs.map(d => {
         const { title, detail } = summary(d), sent = (d.syncedRev || 0) >= d.rev;
-        return h('li', {}, button([h('strong', {}, title), h('span', {}, detail), h('small', { class: d.syncError ? 'bad' : '' }, d.syncError || (sent ? (d.final ? 'Sent to coach' : 'Backed up') : 'Saved on this device'))], () => go(`#/${d.kind}/${d.id}`), 'doc'),
+        return h('li', {}, button([h('strong', {}, title), h('span', {}, detail), h('small', { class: d.syncError ? 'bad' : '' }, d.syncError || (sent ? (d.final ? 'Sent to coach' : 'Backed up') : 'Saved on this device'))], () => go(`#/game/${d.id}`), 'doc'),
           button('Copy', () => download(d), 'quiet', { 'aria-label': `Save a copy of ${title}` }),
           button('Delete', async () => {
             const warn = sent ? 'This only removes it from this device.' : 'This has NOT been sent yet. Deleting it loses it for good.';
@@ -87,7 +85,7 @@ async function newGameView() {
     const opp = Array.from({ length: f.oppCount }, (_, i) => ({ key: `o${i + 1}`, id: null, num: '', name: '', fallback: `Batter ${i + 1}` }));
     const num = f.oppPitcher.trim().replace(/^#/, '');
     const doc = {
-      id: crypto.randomUUID(), kind: 'game', scorerName: f.scorerName.trim(), events: [], redo: [], final: false,
+      id: crypto.randomUUID(), scorerName: f.scorerName.trim(), events: [], redo: [], final: false,
       setup: {
         level, opponent, date: f.date, isHome: f.isHome, gameNumber: f.gameNumber, venue: f.venue.trim() || (f.isHome ? 'Devon Prep' : opponent),
         lineups: { devon: f.devon, opp }, pitchers: { devon: f.pitcher, opp: { key: 'op', id: null, num, name: num ? `#${num}` : '', fallback: 'Pitcher 1' } },
@@ -127,27 +125,6 @@ async function newGameView() {
   draw();
 }
 
-async function newChartView(context) {
-  const [level, name] = await Promise.all([getSetting('level'), getSetting('scorerName')]);
-  const f = { name: name || '', opponent: '', date: today(), isHome: true, gameNumber: 1 };
-  const game = context === 'game';
-  const draw = () => root.replaceChildren(header(game ? 'Chart a game' : 'Chart practice'), h('main', { class: 'narrow form' }, h('div', { class: 'card' },
-    field('Your name', h('input', { type: 'text', value: f.name, oninput: e => { f.name = e.target.value; } })),
-    field('Date', h('input', { type: 'date', value: f.date, onchange: e => { f.date = e.target.value || today(); } })),
-    game ? [field('Opponent', h('input', { type: 'text', value: f.opponent, oninput: e => { f.opponent = e.target.value; } })),
-      h('div', { class: 'field' }, h('span', {}, 'Devon Prep is'), choices([[true, 'Home'], [false, 'Away']], f.isHome, v => { f.isHome = v; draw(); })),
-      h('div', { class: 'field' }, h('span', {}, 'Game of the day'), choices([[1, '1st'], [2, '2nd']], f.gameNumber, v => { f.gameNumber = v; draw(); }))] : null),
-  button('Start charting', async () => {
-    if (!f.name.trim()) return toast('Enter your name.', true);
-    if (game && !f.opponent.trim()) return toast('Enter the opponent.', true);
-    const doc = { id: crypto.randomUUID(), kind: 'chart', context, level, date: f.date, scorerName: f.name.trim(), opponent: f.opponent.trim(), isHome: f.isHome, gameNumber: f.gameNumber, pitches: [], final: false };
-    await setSetting('scorerName', doc.scorerName);
-    await saveDoc(doc);
-    go(`#/chart/${doc.id}`);
-  }, 'primary wide')));
-  draw();
-}
-
 async function settingsView() {
   const [codes, level, saved] = await Promise.all([getSetting('codes'), getSetting('level'), getSetting('roster')]);
   root.replaceChildren(header('Settings'), h('main', { class: 'narrow' },
@@ -162,11 +139,10 @@ async function route() {
   if (!(await getSetting('level'))) return signInView();
   const [, page, arg] = location.hash.split('/');
   if (page === 'new-game') return newGameView();
-  if (page === 'new-chart') return newChartView(arg === 'game' ? 'game' : 'practice');
   if (page === 'settings') return settingsView();
-  if (page === 'game' || page === 'chart') {
+  if (page === 'game') {
     const doc = await getDoc(arg);
-    if (doc) return (page === 'game' ? gameView : chartView)(doc, rosterPlayers(await getSetting('roster')), root, header);
+    if (doc) return gameView(doc, rosterPlayers(await getSetting('roster')), root, header);
   }
   return homeView();
 }

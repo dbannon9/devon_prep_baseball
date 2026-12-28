@@ -27,7 +27,7 @@ const db = {
   // deno-lint-ignore no-explicit-any
   async submit(b: any, codeId: number) {
     return check(await client.rpc('scorer_submit', {
-      p_client_id: b.client_id, p_kind: b.kind, p_code_id: codeId, p_scorer_name: String(b.scorer_name ?? '').slice(0, 80) || null,
+      p_client_id: b.client_id, p_code_id: codeId, p_scorer_name: String(b.scorer_name ?? '').slice(0, 80) || null,
       p_revision: b.revision, p_is_final: b.is_final === true, p_document: b.document, p_rows: b.rows,
     }));
   },

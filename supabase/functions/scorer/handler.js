@@ -23,11 +23,10 @@ export async function hashCode(code) {
 function badSubmission(b, code) {
   if (!b || typeof b !== 'object') return 'Empty submission';
   if (!UUID.test(b.client_id || '')) return 'Bad id';
-  if (!['game', 'chart'].includes(b.kind)) return 'Bad kind';
   if (!Number.isInteger(b.revision) || b.revision < 1) return 'Bad revision';
   if (!b.document || !b.rows || typeof b.rows !== 'object') return 'Missing data';
-  const head = b.kind === 'game' ? b.rows.game : b.rows.session;
-  const list = b.kind === 'game' ? b.rows.plate_appearances : b.rows.pitches;
+  const head = b.rows.game;
+  const list = b.rows.plate_appearances;
   if (!head || !Array.isArray(list)) return 'Missing data';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(head.date || '')) return 'Bad date';
   if (head.level !== code.level) return `This code is for ${code.level}`;

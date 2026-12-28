@@ -1,9 +1,8 @@
 # Devon Prep Scorebook
 
-Offline scorebook and pitch charting for iPhone and iPad. Plain HTML, CSS and JavaScript, with no build step.
+Offline scorebook for iPhone and iPad. Plain HTML, CSS and JavaScript, with no build step.
 
 - `js/engine.js`: baseball rules. A game is a list of events, replayed to get the score, bases and database rows.
-- `js/chart.js`: pitch charting, for games or practice.
 - `js/store.js`, `js/sync.js`: saves on the device first, then sends when online.
 - `sw.js`: keeps the app available offline. **Bump `VERSION` in it with every change to this folder**, or devices keep the old version.
 
