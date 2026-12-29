@@ -6,9 +6,13 @@ import secrets
 import pandas as pd
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from auth_utils import require_user, STAFF
 
 #%% Connect to Supabase
 db = st.connection("supabase", type=SupabaseConnection)
+
+#%% Check login and user type
+current_user = require_user(db, STAFF)
 
 #%% Data Retrieval
 

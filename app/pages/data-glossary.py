@@ -2,6 +2,7 @@
 
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from auth_utils import require_user, EVERYONE
 from db_utils import fetch_all
 import pandas as pd
 import numpy as np
@@ -20,6 +21,9 @@ st.set_page_config(page_title="Data Glossary", page_icon=r"app/images/dp_logo_tr
 
 #%% Connect to Supabase
 db = st.connection("supabase",type=SupabaseConnection)
+
+#%% Check login and user type
+current_user = require_user(db, EVERYONE)
 
 #%% Data Retrieval
 

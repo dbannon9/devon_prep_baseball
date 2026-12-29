@@ -6,12 +6,16 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from auth_utils import require_user, STAFF
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import dk_match as dk
 
 #%% Connect to Supabase
 db = st.connection("supabase", type=SupabaseConnection)
+
+#%% Check login and user type
+current_user = require_user(db, STAFF)
 
 TIMEZONE = "America/New_York"
 LEAVE_OUT = "(Leave out)"

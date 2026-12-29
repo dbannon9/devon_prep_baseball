@@ -5,7 +5,7 @@ import streamlit as st
 import sys, shutil, pathlib
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
-from db_utils import fetch_all
+from auth_utils import get_current_user, EVERYONE
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -30,28 +30,6 @@ if "user" not in st.session_state:
 
 #%% Connect to Supabase
 db = st.connection("supabase",type=SupabaseConnection)
-
-#%% Data Retrieval
-
-# Function to fetch data from any table
-def fetch_table_data(table_name):
-    data = fetch_all(db.client, table_name)
-    if not data:
-        st.warning(f"No data returned from table '{table_name}'.")
-        return pd.DataFrame()
-
-    # Normalize into DataFrame
-    df = pd.DataFrame(data)
-
-   # Set index to 'id' if it exists, otherwise 'uuid'
-    if 'id' in df.columns:
-        df.set_index('id', inplace=True)
-    elif 'uuid' in df.columns:
-        df.set_index('uuid', inplace=True)
-    return df
-
-# Fetch data from all tables, then align id to supabase index
-users = fetch_table_data('users')
 
 #%% Run the App
 st.set_page_config(layout="wide",page_title="Devon Prep Baseball",page_icon=r'app/images/dp_logo_transparent.png')
@@ -82,14 +60,13 @@ def login_required_page():
 def no_access_page():
     st.write("You do not have access to this app. Please contact your coach.")
 
+current_user = get_current_user(db)
 if not st.user.is_logged_in:
     nav = st.navigation([st.Page(login_required_page, title="Log In")], position="hidden")
-elif not users['email'].isin([st.user.email]).any():
+elif current_user is None or current_user['type'] not in EVERYONE:
     nav = st.navigation([st.Page(no_access_page, title="No Access")], position="hidden")
 else:
-    current_user_email = st.user.email
-    current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc[0]
-    if current_user_type == "Player":
+    if current_user['type'] == "Player":
         #%% page definitions
         player_page = st.Page("pages/player-page.py",title="Player Summary",icon=":material/bar_chart:")
         glossary = st.Page("pages/data-glossary.py",title="Data Glossary",icon=":material/dictionary:")
