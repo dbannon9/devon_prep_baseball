@@ -2,6 +2,7 @@
 
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from auth_utils import require_user, EVERYONE
 from db_utils import fetch_all
 import batting_stats
 import pitching_stats
@@ -20,6 +21,9 @@ from dateutil.relativedelta import relativedelta
 
 #%% Connect to Supabase
 db = st.connection("supabase",type=SupabaseConnection)
+
+#%% Check login and user type
+current_user = require_user(db, EVERYONE)
 
 #%% Data Retrieval
 
@@ -47,7 +51,6 @@ rapsodo_pitching = fetch_table_data('rapsodo_pitching')
 swings = fetch_table_data('swings')
 dk_curves = fetch_table_data('dk_curves')
 video = fetch_table_data('video')
-users = fetch_table_data('users')
 
 #%% Data Adjustments
 
@@ -100,8 +103,7 @@ currentplayers = players_show.query('active == True')
 player_options = players_show['full_name'].to_dict()
 
 #%% User Stuff
-current_user_email = st.user.email
-current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc[0]
+current_user_type = current_user['type']
 
 #%% Player Page
 exclude_low_intent=False
@@ -110,8 +112,8 @@ st.title('Player Summary Page')
 with st.container(border=True):
 
     if current_user_type == "Player":
-        player_select = users.loc[users['email'] == current_user_email, 'player_id'].iloc[0]
-        st.markdown(f"Showing player data for ***{players.loc[players['id'] == player_select, 'full_name'].iloc[0]}***")
+        player_select = current_user['player_id']
+        st.markdown(f"Showing player data for ***{players_show.loc[player_select, 'full_name']}***")
     else:
         player_box, toggle_box = st.columns([4, 1], vertical_alignment="bottom")
 

@@ -2,6 +2,7 @@
 
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
+from auth_utils import require_user, STAFF
 from db_utils import fetch_all
 import pandas as pd
 import numpy as np
@@ -14,6 +15,9 @@ import matplotlib.colors as mcolors
 
 #%% Connect to Supabase
 db = st.connection("supabase",type=SupabaseConnection)
+
+#%% Check login and user type
+current_user = require_user(db, STAFF)
 
 #%% Data Retrieval
 
@@ -36,7 +40,6 @@ def fetch_table_data(table_name):
 
 # Fetch data from all tables, then align id to supabase index
 players = fetch_table_data('players')
-users = fetch_table_data('users')
 rapsodo_hitting = fetch_table_data('rapsodo_hitting')
 rapsodo_pitching = fetch_table_data('rapsodo_pitching')
 swings = fetch_table_data('swings')
@@ -44,8 +47,7 @@ goals = fetch_table_data('goals')
 
 # Assign user variables from users table
 
-current_user_email = st.user.email
-current_user_type = users.loc[users['email'] == current_user_email, 'type'].iloc[0]
+current_user_type = current_user['type']
 
 #%% Data Adjustments
 
@@ -108,8 +110,8 @@ active_players = players_show[players_show['active'] == True]
 player_options = dict(zip(active_players.index, active_players['full_name']))
 
 if current_user_type == "Player":
-    player_select = users.loc[users['email'] == current_user_email, 'player_id'].iloc[0]
-    st.markdown(f"Showing player data for ***{players.loc[players['id'] == player_select, 'full_name'].iloc[0]}***")
+    player_select = current_user['player_id']
+    st.markdown(f"Showing player data for ***{players_show.loc[player_select, 'full_name']}***")
 else:
     player_select = st.selectbox(
         "Player",
