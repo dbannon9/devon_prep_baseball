@@ -39,11 +39,21 @@ def standard_columns(stats, split_by_hand):
     return [c for c in stats.COUNTING_COLUMNS if c not in whole_game]
 
 
-def show_table(title, table, stats, columns, labels, label_config=None):
+# Streamlit unpins everything if the pinned columns' set widths pass 60% of the table (100 each if not set).
+# These widths and short class names keep all three pinned on a phone.
+PINNED_WIDTHS = {'Season': 65, 'Class': 50, 'Level': 75}
+SHORT_CLASS = {'Freshman': 'Fr', 'Sophomore': 'So', 'Junior': 'Jr', 'Senior': 'Sr', 'Middle': 'MS'}
+
+
+def show_table(title, table, stats, columns, labels, pinned, help=None):
+    """`labels` are the columns before the stats. Those in `pinned` stay put when the table scrolls sideways."""
+    help = {**stats.STAT_HELP, **(help or {})}
+    table = table.assign(Class=table['Class'].replace(SHORT_CLASS))
     st.subheader(title, divider="yellow")
     st.dataframe(
         batting_stats.style_table(table[[*labels, *columns]]),
         hide_index=True,
-        column_config={**{c: st.column_config.Column(help=stats.STAT_HELP[c]) for c in columns if c in stats.STAT_HELP},
-                       **(label_config or {})},
+        column_config={c: st.column_config.Column(help=help.get(c), pinned=c in pinned,
+                                                  width=PINNED_WIDTHS.get(c) if c in pinned else None)
+                       for c in [*labels, *columns]},
     )

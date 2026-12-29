@@ -176,12 +176,12 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
 
     leaders = batting_stats.leaderboard(log, stats.summarize, players_show, None if year_select == "All" else year_select, split_levels)
     labels = ['Player', 'Class', 'Level']
-    config = {'Class': st.column_config.Column(help="Today's class" if year_select == "All" else "Class during that season")}
+    options = {'pinned': ['Player'], 'help': {'Class': "Today's class" if year_select == "All" else "Class during that season"}}
 
     qualified = leaders[leaders[column] >= least * unit].sort_values(rates_sort, ascending=False)
-    results_view.show_table("Rates", qualified, stats, stats.RATE_COLUMNS, labels, config)
+    results_view.show_table("Rates", qualified, stats, stats.RATE_COLUMNS, labels, **options)
     results_view.show_table("Standard", leaders.sort_values(standard_sort, ascending=False), stats,
-                            results_view.standard_columns(stats, bool(st.session_state[f"{kind}_{hand_field}"])), labels, config)
+                            results_view.standard_columns(stats, bool(st.session_state[f"{kind}_{hand_field}"])), labels, **options)
 
 with hitting_results:
     show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand", ("Min PA", 'PA', 10, 1), 'OPS', 'PA')
@@ -390,6 +390,7 @@ with hitting_underlying:
         st.dataframe(dkhit_group[['Player', 'Class', 'Avg Attack Angle', 'Std Attack Angle', 'Avg Barrel Speed', 'Std Barrel Speed', 'Avg Hand Speed', 'Std Hand Speed', 'Avg Trigger', 'Std Trigger', 'Avg Impact','Std Impact']],
                         hide_index=True,
                         column_config={
+                            "Player": st.column_config.Column(pinned=True),
                             "Avg Attack Angle": st.column_config.NumberColumn("Avg Attack Angle", format="%.2f"),
                             "Std Attack Angle": st.column_config.NumberColumn("Std Attack Angle", format="%.2f"),
                             "Avg Barrel Speed": st.column_config.NumberColumn("Avg Barrel Speed", format="%.2f"),
