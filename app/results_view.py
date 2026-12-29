@@ -3,6 +3,7 @@
 import streamlit as st
 
 import batting_stats
+import game_list
 import pitching_stats
 from db_utils import fetch_all
 
@@ -13,24 +14,83 @@ def load_game_logs(_client):
     games, plate_appearances, pitches, players = [
         fetch_all(_client, t) for t in ("games", "plate_appearances", "pitches", "players")]
     batting, _ = batting_stats.batting_log(games, plate_appearances, pitches, players)
-    return batting, pitching_stats.pitching_log(games, plate_appearances, pitches)
+    return batting, pitching_stats.pitching_log(games, plate_appearances, pitches), game_list.game_table(games)
 
 
-def filter_games(log, key, filters, boxes, split_help, can_split=True):
-    """Draw a multiselect for each of `filters` ({log column: label}) in `boxes`, then the toggles in the last box.
+def filter_games(log, games, key, filters, hand, boxes, split_help, scope=None, can_split=True):
+    """Draw every game filter and return (log, split levels?, split by hand?).
 
-    Returns (log, split levels?).
+    `filters` ({log column: label}) and then `hand` (column, label) each get a multiselect in `boxes`, and the toggles
+    go in the last box. The game picker and any notes go underneath. `scope` narrows the log by choices made elsewhere.
     """
     *filter_boxes, toggle_box = boxes
-    for col, (field, label) in zip(filter_boxes, filters.items()):
-        # Leaving a filter empty means everything
-        picked = col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{key}_{field}")
+    hand_field, hand_label = hand
+    # Leaving a filter empty means everything
+    picks = {field: col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{key}_{field}")
+             for col, (field, label) in zip(filter_boxes, {**filters, hand_field: hand_label}.items())}
+    split_levels = toggle_box.toggle("Split levels", key=f"{key}_split_levels", help=split_help, disabled=not can_split)
+    scrimmages = toggle_box.toggle("Include scrimmages", value=True, key=f"{key}_scrimmages")
+
+    if scope:
+        log = scope(log)
+    if not scrimmages:
+        log = log[~log['is_scrimmage'].astype(bool)]
+    hands = picks.pop(hand_field)
+    for field, picked in picks.items():
         if picked:
             log = log[log[field].isin(picked)]
-    split_levels = toggle_box.toggle("Split levels", key=f"{key}_split_levels", help=split_help, disabled=not can_split)
-    if not toggle_box.toggle("Include scrimmages", value=True, key=f"{key}_scrimmages"):
-        log = log[~log['is_scrimmage'].astype(bool)]
-    return log, split_levels and can_split
+
+    log = pick_games(log, games, key)
+    if hands:
+        unknown = game_list.games_without_hands(log, hand_field, 'PA' if 'PA' in log else 'TBF')
+        if len(unknown):
+            show_note("L/R splits unavailable for", games.loc[games.index.isin(unknown), 'label'])
+        log = log[log[hand_field].isin(hands)]
+    return log, split_levels and can_split, bool(hands)
+
+
+def show_note(text, labels):
+    short, full = game_list.list_games(labels)
+    st.caption(f":material/info: {text} {short}", help=full)
+
+
+def pick_games(log, games, key):
+    """Presets and a list where a click leaves a game out. Games left out stay out when the other filters change."""
+    preset = st.segmented_control("Games", ["All", "Conference", "Non-Conference"], default="All", key=f"{key}_preset")
+    pool = games[games.index.isin(log['game_id'])]
+    if preset in ("Conference", "Non-Conference"):
+        pool = pool[pool['conference'] == (preset == "Conference")]
+    log = log[log['game_id'].isin(pool.index)]
+    if pool.empty:
+        return log
+
+    left_out = st.session_state.setdefault(f"{key}_left_out", set())
+    # The box needs a new key whenever its list changes, or Streamlit would reset it to an old list
+    box_key = f"{key}_games_{hash(tuple(pool.index))}"
+
+    def remember():
+        left_out.difference_update(pool.index)
+        left_out.update(set(pool.index) - set(st.session_state[box_key]))
+
+    def pick(ids):
+        st.session_state[box_key] = ids
+        remember()
+
+    with st.expander("Games included"):
+        with st.container(horizontal=True):
+            st.button("Select all", key=f"{box_key}_all", on_click=pick, args=(list(pool.index),))
+            st.button("Clear all", key=f"{box_key}_none", on_click=pick, args=([],))
+        # Set here rather than with `default`, which Streamlit warns about once the buttons have changed the value
+        st.session_state.setdefault(box_key, [g for g in pool.index if g not in left_out])
+        included = st.pills("Games included", list(pool.index), selection_mode="multi", format_func=pool['label'].get,
+                            key=box_key, on_change=remember, label_visibility="collapsed")
+    if len(included) < len(pool):
+        st.caption(f"{len(included)} of {len(pool)} games included")
+    if preset != "Conference":      # none of the missing games are conference games
+        missing = game_list.missing_games(log, games)
+        if missing:
+            show_note("Stats don't include", missing)
+    return log[log['game_id'].isin(included)]
 
 
 def standard_columns(stats, split_by_hand):

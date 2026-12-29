@@ -105,7 +105,7 @@ player_options = players_show['full_name'].to_dict()
 
 st.title("Team Leaderboards")
 
-batting_log, pitching_log = results_view.load_game_logs(db.client)
+batting_log, pitching_log, game_info = results_view.load_game_logs(db.client)
 all_games = pd.concat([batting_log[['season', 'level']], pitching_log[['season', 'level']]]).drop_duplicates()
 years = sorted(all_games['season'].unique(), reverse=True)
 levels = [level for level in batting_stats.LEVEL_ORDER if level in set(all_games['level'])]
@@ -165,15 +165,16 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
     label, column, default, unit = minimum
     least = minimum_box.number_input(label, min_value=0, value=default, key=f"{kind}_minimum",
                                      help="Only for the Rates table. Standard shows everyone.")
-    log, split_levels = results_view.filter_games(
-        log, kind, {'home_away': "Home / Away", hand_field: hand_label}, boxes,
-        "Gives each player a row for every level he played at. Set Level to All to use it.", can_split=level_select == "All")
+    def in_top_box(log):
+        log = log[log['player_id'].isin(filtered_players['id'])]
+        if year_select != "All":
+            log = log[log['season'] == year_select]
+        return log if level_select == "All" else log[log['level'] == level_select]
 
-    log = log[log['player_id'].isin(filtered_players['id'])]
-    if year_select != "All":
-        log = log[log['season'] == year_select]
-    if level_select != "All":
-        log = log[log['level'] == level_select]
+    log, split_levels, split_by_hand = results_view.filter_games(
+        log, game_info, kind, {'home_away': "Home / Away"}, (hand_field, hand_label), boxes,
+        "Gives each player a row for every level he played at. Set Level to All to use it.",
+        scope=in_top_box, can_split=level_select == "All")
     if log.empty:
         st.write("No games match these filters")
         return
@@ -185,7 +186,7 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
     qualified = leaders[leaders[column] >= least * unit].sort_values(rates_sort, ascending=False)
     results_view.show_table("Rates", qualified, stats, stats.RATE_COLUMNS, labels, **options)
     results_view.show_table("Standard", leaders.sort_values(standard_sort, ascending=False), stats,
-                            results_view.standard_columns(stats, bool(st.session_state[f"{kind}_{hand_field}"])), labels, **options)
+                            results_view.standard_columns(stats, split_by_hand), labels, **options)
 
 with hitting_results:
     show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand", ("Min PA", 'PA', 10, 1), 'OPS', 'PA')
