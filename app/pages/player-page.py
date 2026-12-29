@@ -424,9 +424,8 @@ def show_results(kind, log, stats, hand_field, hand_label):
         st.write("No Game Data Available")
         return
 
-    key = f"{kind}_{player_select}"
-    log, split_levels = results_view.filter_games(
-        log, key, {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label},
+    log, split_levels, split_by_hand = results_view.filter_games(
+        log, game_info, f"{kind}_{player_select}", {'level': "Level", 'home_away': "Home / Away"}, (hand_field, hand_label),
         st.columns([3, 3, 3, 2], vertical_alignment="bottom"),
         "Adds a row for each level under any season played at more than one")
     if log.empty:
@@ -436,9 +435,9 @@ def show_results(kind, log, stats, hand_field, hand_label):
     seasons = batting_stats.season_table(log, stats.summarize, players_show.loc[player_select, 'grad_year'], split_levels)
     labels = ['Season', 'Class', 'Level']
     results_view.show_table(f"Rates - {player_name}", seasons, stats, stats.RATE_COLUMNS, labels, pinned=labels)
-    results_view.show_table(f"Standard - {player_name}", seasons, stats, results_view.standard_columns(stats, bool(st.session_state[f"{key}_{hand_field}"])), labels, pinned=labels)
+    results_view.show_table(f"Standard - {player_name}", seasons, stats, results_view.standard_columns(stats, split_by_hand), labels, pinned=labels)
 
-batting_log, pitching_log = results_view.load_game_logs(db.client)
+batting_log, pitching_log, game_info = results_view.load_game_logs(db.client)
 
 with hitting_results:
     show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand")
