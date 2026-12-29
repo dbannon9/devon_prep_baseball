@@ -130,6 +130,7 @@ with st.container(border=True):
             key="player"
         )
 
+player_name = players_show.loc[player_select, 'full_name']      # goes in the section headers
 players_reset = players_show.reset_index()
 
 #%% Create Tabs
@@ -432,8 +433,8 @@ def show_results(kind, log, stats, hand_field, hand_label):
 
     seasons = batting_stats.season_table(log, stats.summarize, players_show.loc[player_select, 'grad_year'], split_levels)
     labels = ['Season', 'Class', 'Level']
-    results_view.show_table("Rates", seasons, stats, stats.RATE_COLUMNS, labels)
-    results_view.show_table("Standard", seasons, stats, results_view.standard_columns(stats, bool(st.session_state[f"{key}_{hand_field}"])), labels)
+    results_view.show_table(f"Rates - {player_name}", seasons, stats, stats.RATE_COLUMNS, labels, pinned=labels)
+    results_view.show_table(f"Standard - {player_name}", seasons, stats, results_view.standard_columns(stats, bool(st.session_state[f"{key}_{hand_field}"])), labels, pinned=labels)
 
 batting_log, pitching_log = results_view.load_game_logs(db.client)
 
@@ -468,7 +469,7 @@ with hitting_underlying:
             diamond_kinetics, rapsodo = st.columns(2,gap="large")
 
             with diamond_kinetics:
-                st.subheader("Diamond Kinetics Data",divider = "yellow")
+                st.subheader(f"Diamond Kinetics Data - {player_name}",divider = "yellow")
 
                 # Generate dk data
                 if len(player_dkhit) < 1:
@@ -484,7 +485,7 @@ with hitting_underlying:
                                 })
 
             with rapsodo:
-                st.subheader("Rapsodo Data",divider = "yellow")
+                st.subheader(f"Rapsodo Data - {player_name}",divider = "yellow")
                 
                 # Generate rapsodo data
                 if len(player_raphit) < 1:
@@ -501,7 +502,7 @@ with hitting_underlying:
                     st.dataframe(rap_df, hide_index=True)
         #%% Hitting Timelines
         with hitting_timelines:
-            st.subheader("Diamond Kinetics Metric by Date",divider = "yellow")
+            st.subheader(f"Diamond Kinetics Metric by Date - {player_name}",divider = "yellow")
             if len(player_dkhit) == 0:
                 st.write('No Diamond Kinetic Hitting Stats Available')
             else:
@@ -601,7 +602,7 @@ with pitching_underlying:
         with charts:
             plot, table = st.columns(2,gap="large")
             with plot:
-                st.subheader("Pitch Shapes by Type", divider="yellow")
+                st.subheader(f"Pitch Shapes by Type - {player_name}", divider="yellow")
 
                 fig = go.Figure()
                 theta = np.linspace(0, 2 * np.pi, 100)
@@ -688,7 +689,7 @@ with pitching_underlying:
                     ])
                 )
 
-                st.subheader("Pitch Stats", divider = "yellow")
+                st.subheader(f"Pitch Stats - {player_name}", divider = "yellow")
                 st.dataframe(style_df,
                             hide_index = True,
                             column_order=("Pitch Type",
@@ -708,7 +709,7 @@ with pitching_underlying:
                                 }
                             )
 
-                st.subheader("Release Data by Pitch Type", divider = "yellow")    
+                st.subheader(f"Release Data by Pitch Type - {player_name}", divider = "yellow")    
                 fig_release = go.Figure()
 
                 for _, row in pitch_types_player_rappitch.iterrows():
@@ -740,7 +741,7 @@ with pitching_underlying:
                 st.plotly_chart(fig_release, theme=None)
         #%% Pitching Timelines
         with timelines:
-            st.subheader("Pitch Velocity by Date",divider = "yellow")
+            st.subheader(f"Pitch Velocity by Date - {player_name}",divider = "yellow")
             # Filter pitch types to only those available in dataset
             available_pitch_types = sorted(pitch_types_by_date['Pitch Type'].unique())
 
