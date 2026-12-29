@@ -5,6 +5,7 @@ from st_supabase_connection import SupabaseConnection
 from db_utils import fetch_all
 import batting_stats
 import pitching_stats
+import results_view
 import swing_percentiles
 import pandas as pd
 import numpy as np
@@ -413,14 +414,6 @@ def dp_plotly_layout(fig, x_title, y_title, height):
 
 #%% Game Results
 
-# Kept for five minutes so changing a filter doesn't reload every pitch
-@st.cache_data(ttl=300, show_spinner="Loading game stats...")
-def load_game_logs():
-    games, plate_appearances, pitches, players = [
-        fetch_all(db.client, t) for t in ("games", "plate_appearances", "pitches", "players")]
-    batting, _ = batting_stats.batting_log(games, plate_appearances, pitches, players)
-    return batting, pitching_stats.pitching_log(games, plate_appearances, pitches)
-
 def show_results(kind, log, stats, hand_field, hand_label):
     """Season tables with filters. `stats` is batting_stats or pitching_stats."""
     log = log[log['player_id'] == player_select]
@@ -428,38 +421,21 @@ def show_results(kind, log, stats, hand_field, hand_label):
         st.write("No Game Data Available")
         return
 
-    # Splits: leaving a filter empty means everything
-    filters = {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label}
-    split_by_hand = False
-    *filter_boxes, toggle_box = st.columns([3] * len(filters) + [2], vertical_alignment="bottom")
-    for col, (field, label) in zip(filter_boxes, filters.items()):
-        picked = col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{kind}_{field}_{player_select}")
-        if picked:
-            log = log[log[field].isin(picked)]
-            split_by_hand = split_by_hand or field == hand_field
-    split_levels = toggle_box.toggle("Split levels", key=f"{kind}_split_levels",
-                                     help="Adds a row for each level under any season played at more than one")
-    if not toggle_box.toggle("Include scrimmages", value=True, key=f"{kind}_scrimmages"):
-        log = log[~log['is_scrimmage'].astype(bool)]
+    key = f"{kind}_{player_select}"
+    log, split_levels = results_view.filter_games(
+        log, key, {'level': "Level", 'home_away': "Home / Away", hand_field: hand_label},
+        st.columns([3, 3, 3, 2], vertical_alignment="bottom"),
+        "Adds a row for each level under any season played at more than one")
     if log.empty:
         st.write("No games match these filters")
         return
 
     seasons = batting_stats.season_table(log, stats.summarize, players_show.loc[player_select, 'grad_year'], split_levels)
+    labels = ['Season', 'Class', 'Level']
+    results_view.show_table("Rates", seasons, stats, stats.RATE_COLUMNS, labels)
+    results_view.show_table("Standard", seasons, stats, results_view.standard_columns(stats, bool(st.session_state[f"{key}_{hand_field}"])), labels)
 
-    standard = stats.COUNTING_COLUMNS
-    if kind == "pitching" and split_by_hand:    # a win can't be split between righties and lefties
-        standard = [c for c in standard if c not in stats.GAME_COUNTS]
-
-    for title, columns in (("Rates", stats.RATE_COLUMNS), ("Standard", standard)):
-        st.subheader(title, divider="yellow")
-        st.dataframe(
-            batting_stats.style_table(seasons[['Season', 'Class', 'Level', *columns]]),
-            hide_index=True,
-            column_config={c: st.column_config.Column(help=stats.STAT_HELP[c]) for c in columns if c in stats.STAT_HELP},
-        )
-
-batting_log, pitching_log = load_game_logs()
+batting_log, pitching_log = results_view.load_game_logs(db.client)
 
 with hitting_results:
     show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand")
