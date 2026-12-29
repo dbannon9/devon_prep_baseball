@@ -369,8 +369,26 @@ def season_table(log, summarize, grad_year, split_levels=False):
     return pd.concat(table, ignore_index=True)
 
 
+def leaderboard(log, summarize, players, season=None, split_levels=False):
+    """One row per player, or per player and level with split_levels.
+
+    `players` is indexed by id with full_name, grad_year and class (today's). Pass the season to show the class
+    each player was in then.
+    """
+    by = ['player_id', 'level'] if split_levels else ['player_id']
+    out = summarize(log, by)
+    who = players.loc[out['player_id']]
+    labels = log.groupby(by, sort=False)[['level']].apply(lambda rows: _level_label(rows))
+    out['Player'] = who['full_name'].to_numpy()
+    out['Class'] = who['class'].to_numpy() if season is None else [class_in_season(y, season) for y in who['grad_year']]
+    out['Level'] = labels.to_numpy()     # same groups in the same order as summarize
+    return out
+
+
 def _row_style(row):
-    if row['Season'] == 'Total':
+    if 'Season' not in row:         # leaderboards have no special rows
+        style = ''
+    elif row['Season'] == 'Total':
         style = TOTAL_ROW_STYLE
     else:
         style = LEVEL_ROW_STYLE if row['Season'].startswith(LEVEL_INDENT) else ''

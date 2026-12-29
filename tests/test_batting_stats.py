@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
@@ -147,3 +148,19 @@ def test_scrimmages_are_marked_and_count_as_games():
     log, _ = bs.batting_log(games, [pa(g, 10, 'Single', game_id=g) for g in (1, 2, 3)], [], [])
     assert dict(zip(log['game_id'], log['is_scrimmage'])) == {1: False, 2: True, 3: False}
     assert bs.summarize(log, [])['G'].item() == 3
+
+
+def test_leaderboard_rows_line_up_with_their_players_and_levels():
+    games = [GAME, {**GAME, 'id': 2, 'level': 'Junior Varsity'}]
+    pas = [pa(1, 2, 'Strikeout'), pa(2, 1, 'Single', game_id=2), pa(3, 2, 'Double', game_id=2)]
+    log, _ = bs.batting_log(games, pas, [], PLAYERS)
+    players = pd.DataFrame({'full_name': ['Adam Ash', 'Ben Birch'], 'grad_year': [2026, 2028], 'class': ['Grad', 'Junior']}, index=[1, 2])
+    show = ['Player', 'Class', 'Level', 'PA', 'H']
+
+    together = bs.leaderboard(log, bs.summarize, players, season=2026)
+    assert sorted(together[show].values.tolist()) == [['Adam Ash', 'Senior', 'JV', 1, 1], ['Ben Birch', 'Sophomore', '2 Levels', 2, 1]]
+
+    split = bs.leaderboard(log, bs.summarize, players, split_levels=True)
+    assert sorted(split[show].values.tolist()) == [
+        ['Adam Ash', 'Grad', 'JV', 1, 1], ['Ben Birch', 'Junior', 'JV', 1, 1], ['Ben Birch', 'Junior', 'Varsity', 1, 0]]
+    bs.style_table(split[[*show, 'BA']]).to_html()

@@ -3,6 +3,10 @@
 import streamlit as st
 from st_supabase_connection import SupabaseConnection
 from db_utils import fetch_all
+import batting_stats
+import pitching_stats
+import results_view
+from swing_percentiles import NEW_GRADE_MONTH
 import pandas as pd
 import numpy as np
 from datetime import date, time, datetime
@@ -97,42 +101,93 @@ player_options = players_show['full_name'].to_dict()
 
 st.title("Team Leaderboards")
 
-classes_and_inactive_column, dates_column = st.columns(2, gap="medium", border=True)
+batting_log, pitching_log = results_view.load_game_logs(db.client)
+all_games = pd.concat([batting_log[['season', 'level']], pitching_log[['season', 'level']]]).drop_duplicates()
+years = sorted(all_games['season'].unique(), reverse=True)
+levels = [level for level in batting_stats.LEVEL_ORDER if level in set(all_games['level'])]
 
-with classes_and_inactive_column:
-    classes_select = st.multiselect("Select Classes", options=active_classes, default=active_classes)
-    inactive_toggle = st.toggle("Show Inactive Players?", value=False)
+with st.container(border=True):
+    year_box, level_box, classes_box, inactive_box = st.columns([1.3, 1.7, 5, 2], vertical_alignment="bottom")
+    year_select = year_box.selectbox("Year", [*years, "All"], help="For the Results tabs. The Underlying tabs go by date.")
+    level_select = level_box.selectbox("Level", ["All", *levels], index=1 if levels else 0,     # Varsity comes first
+                                       help="For the Results tabs. Swing and Rapsodo data has no level.")
+    classes_select = classes_box.multiselect("Current Classes", options=active_classes, default=active_classes)
+    inactive_toggle = inactive_box.toggle("Include inactive players", value=False)
 
-with dates_column:
-    dates_select = st.date_input("Select Dates",
-                                 value=[datetime.today()-relativedelta(months=6),
-                                        datetime.today()],
-                                 max_value=datetime.today()+relativedelta(days=1)
-                                 )
-    if len(dates_select)<2:
-        start_date = pd.to_datetime(dates_select[0])
-        end_date = datetime.today()
-    else:
-        start_date = pd.to_datetime(dates_select[0])
-        end_date = pd.to_datetime(dates_select[1])
-
-# Configure player tables based on above
-
+# Leaving the classes empty means all four. Inactive players have no class to pick, so the toggle alone adds them.
 players_reset = players_show.reset_index()
+in_class = players_reset['class'].isin(classes_select or active_classes)
+filtered_players = players_reset[in_class | (~players_reset['active'] & inactive_toggle)]
 
-# Default for inactive_toggle
-if 'inactive_toggle' not in locals():
-    inactive_toggle = False
+#%% Create Tabs
+# Made up front because the data prep below needs the dates picked inside them
 
-# Filter by active status
-if not inactive_toggle:
-    filtered_players = players_reset.query("active == True")
-else:
-    filtered_players = players_reset.copy()  # show all
+def select_dates(key):
+    today = date.today()
+    school_year_start = date(today.year - (today.month < NEW_GRADE_MONTH), NEW_GRADE_MONTH, 1)
+    dates_select = st.date_input("Select Dates",
+                                 value=[school_year_start, today],
+                                 max_value=today+relativedelta(days=1),
+                                 key=key,
+                                 help="Starts on this school year (from July 1). Pick any range, even across years."
+                                 )
+    # Mid-change, only the first date is picked
+    end = dates_select[1] if len(dates_select) == 2 else today
+    return pd.to_datetime(dates_select[0]), pd.to_datetime(end)
 
-# Further filter by selected classes
-if classes_select:
-    filtered_players = filtered_players[filtered_players['class'].isin(classes_select)]
+hitting, pitching = st.tabs(["Hitting", "Pitching"])
+
+with hitting:
+    st.header("Hitting Leaders", divider="yellow")
+    hitting_results, hitting_underlying = st.tabs(["Results", "Underlying"])
+    with hitting_underlying:
+        hitting_start, hitting_end = select_dates("hitting_dates")
+
+with pitching:
+    st.header("Pitching Leaders", divider="yellow")
+    pitching_results, pitching_underlying = st.tabs(["Results", "Underlying"])
+    with pitching_underlying:
+        pitching_start, pitching_end = select_dates("pitching_dates")
+
+#%% Game Results
+
+def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, standard_sort):
+    """Leaderboards from game data. `minimum` is (label, column, default, size of one unit in that column)."""
+    if log.empty:
+        st.write("No Game Data Available")
+        return
+
+    minimum_box, *boxes = st.columns([1.6, 3, 3, 2], vertical_alignment="bottom")
+    label, column, default, unit = minimum
+    least = minimum_box.number_input(label, min_value=0, value=default, key=f"{kind}_minimum",
+                                     help="Only for the Rates table. Standard shows everyone.")
+    log, split_levels = results_view.filter_games(
+        log, kind, {'home_away': "Home / Away", hand_field: hand_label}, boxes,
+        "Gives each player a row for every level he played at. Set Level to All to use it.", can_split=level_select == "All")
+
+    log = log[log['player_id'].isin(filtered_players['id'])]
+    if year_select != "All":
+        log = log[log['season'] == year_select]
+    if level_select != "All":
+        log = log[log['level'] == level_select]
+    if log.empty:
+        st.write("No games match these filters")
+        return
+
+    leaders = batting_stats.leaderboard(log, stats.summarize, players_show, None if year_select == "All" else year_select, split_levels)
+    labels = ['Player', 'Class', 'Level']
+    config = {'Class': st.column_config.Column(help="Today's class" if year_select == "All" else "Class during that season")}
+
+    qualified = leaders[leaders[column] >= least * unit].sort_values(rates_sort, ascending=False)
+    results_view.show_table("Rates", qualified, stats, stats.RATE_COLUMNS, labels, config)
+    results_view.show_table("Standard", leaders.sort_values(standard_sort, ascending=False), stats,
+                            results_view.standard_columns(stats, bool(st.session_state[f"{kind}_{hand_field}"])), labels, config)
+
+with hitting_results:
+    show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand", ("Min PA", 'PA', 10, 1), 'OPS', 'PA')
+
+with pitching_results:      # innings are kept as outs
+    show_results("pitching", pitching_log, pitching_stats, 'batter_hand', "Batter Hand", ("Min IP", 'IP', 5, 3), 'K%', 'IP')
 
 #%% Prepare DK Data
 
@@ -140,8 +195,8 @@ if classes_select:
 # filter data by dates selected
 swings['created_date'] = pd.to_datetime(swings['created_date'], errors='coerce')
 filtered_swings = swings[
-    (swings['created_date'] >= pd.to_datetime(start_date)) & 
-    (swings['created_date'] <= pd.to_datetime(end_date)) &
+    (swings['created_date'] >= pd.to_datetime(hitting_start)) & 
+    (swings['created_date'] <= pd.to_datetime(hitting_end)) &
     (swings['player_id'].isin(filtered_players['id']))
 ]
 
@@ -235,8 +290,8 @@ dkhit_group = dkhit_group.round(2)
 # filter data by dates selected
 rapsodo_hitting['Date'] = pd.to_datetime(rapsodo_hitting['Date'], errors='coerce')
 filtered_rapsodo_hitting = rapsodo_hitting[
-    (rapsodo_hitting['Date'] >= pd.to_datetime(start_date)) & 
-    (rapsodo_hitting['Date'] <= pd.to_datetime(end_date))
+    (rapsodo_hitting['Date'] >= pd.to_datetime(hitting_start)) & 
+    (rapsodo_hitting['Date'] <= pd.to_datetime(hitting_end))
 ]
 
 # merge for id purposes
@@ -284,14 +339,14 @@ def highlight_ev(df):
 
 # Merge player data
 rappitch = rapsodo_pitching.merge(
-    players_reset, left_on='Player ID', right_on='rapsodo_id', how='left'
+    filtered_players, left_on='Player ID', right_on='rapsodo_id', how='inner'
 ).rename(columns={'id': 'player_id'})
 
 # Convert Date
 rappitch['Date'] = pd.to_datetime(rappitch['Date'], errors='coerce')
 rappitch = rappitch[
-    (rappitch['Date'] >= pd.to_datetime(start_date)) &
-    (rappitch['Date'] <= pd.to_datetime(end_date))
+    (rappitch['Date'] >= pd.to_datetime(pitching_start)) &
+    (rappitch['Date'] <= pd.to_datetime(pitching_end))
 ]
 
 # Clean up data (no need to filter by pitch type)
@@ -322,193 +377,198 @@ player_release_stats = (
 player_release_stats.columns = ['_'.join(col).rstrip('_') for col in player_release_stats.columns.values]
 
 
-#%% Display leaderboard
+#%% Display Hitting Underlying
 
-# DK first
+with hitting_underlying:
 
-st.subheader("Diamond Kinetics Leaderboard",divider = "yellow")
-if len(dkhit_group) == 0:
-    st.write("No Data Available for Selected Dates and Classes")
-else:
-    st.dataframe(dkhit_group[['Player', 'Class', 'Avg Attack Angle', 'Std Attack Angle', 'Avg Barrel Speed', 'Std Barrel Speed', 'Avg Hand Speed', 'Std Hand Speed', 'Avg Trigger', 'Std Trigger', 'Avg Impact','Std Impact']],
-                    hide_index=True,
-                    column_config={
-                        "Avg Attack Angle": st.column_config.NumberColumn("Avg Attack Angle", format="%.2f"),
-                        "Std Attack Angle": st.column_config.NumberColumn("Std Attack Angle", format="%.2f"),
-                        "Avg Barrel Speed": st.column_config.NumberColumn("Avg Barrel Speed", format="%.2f"),
-                        "Std Barrel Speed": st.column_config.NumberColumn("Std Barrel Speed", format="%.2f"),
-                        "Avg Hand Speed": st.column_config.NumberColumn("Avg Hand Speed", format="%.2f"),
-                        "Std Hand Speed": st.column_config.NumberColumn("Std Hand Speed", format="%.2f"),
-                        "Avg Trigger": st.column_config.NumberColumn("Avg Trigger", format="%.2f"),
-                        "Std Trigger": st.column_config.NumberColumn("Std Trigger", format="%.2f"),
-                        "Avg Impact": st.column_config.NumberColumn("Avg Impact", format="%.2f"),
-                        "Std Impact": st.column_config.NumberColumn("Std Impact", format="%.2f"),
-                    },
-    )
+    # DK first
 
-#%% Display scatter of barrel speed vs trigger
-
-st.subheader("Barrel Speed vs. Trigger to Impact", divider="yellow")
-show_names = st.toggle("Show Player Names?",value=True)
-
-batspeed_fig, ax = plt.subplots(figsize=(10, 5))
-batspeed_fig.patch.set_facecolor("#000e29")
-ax.set_facecolor("#000e29")
-
-# Scatter plot
-ax.scatter(
-    dkhit_group['Avg Trigger'],
-    dkhit_group['Avg Barrel Speed'],
-    color="#f1d71c",
-    edgecolor="white",
-    s=90,
-    alpha=0.9,
-    zorder=5
-)
-
-# Optional labels
-for _, row in dkhit_group.iterrows():
-    if show_names:
-        ax.text(
-            row['Avg Trigger'],
-            row['Avg Barrel Speed'],
-            row['Player'],
-            fontsize=10,
-            color="white",
-            ha="left",
-            va="bottom",
-            alpha=0.9
+    st.subheader("Diamond Kinetics Leaderboard",divider = "yellow")
+    if len(dkhit_group) == 0:
+        st.write("No Data Available for Selected Dates and Classes")
+    else:
+        st.dataframe(dkhit_group[['Player', 'Class', 'Avg Attack Angle', 'Std Attack Angle', 'Avg Barrel Speed', 'Std Barrel Speed', 'Avg Hand Speed', 'Std Hand Speed', 'Avg Trigger', 'Std Trigger', 'Avg Impact','Std Impact']],
+                        hide_index=True,
+                        column_config={
+                            "Avg Attack Angle": st.column_config.NumberColumn("Avg Attack Angle", format="%.2f"),
+                            "Std Attack Angle": st.column_config.NumberColumn("Std Attack Angle", format="%.2f"),
+                            "Avg Barrel Speed": st.column_config.NumberColumn("Avg Barrel Speed", format="%.2f"),
+                            "Std Barrel Speed": st.column_config.NumberColumn("Std Barrel Speed", format="%.2f"),
+                            "Avg Hand Speed": st.column_config.NumberColumn("Avg Hand Speed", format="%.2f"),
+                            "Std Hand Speed": st.column_config.NumberColumn("Std Hand Speed", format="%.2f"),
+                            "Avg Trigger": st.column_config.NumberColumn("Avg Trigger", format="%.2f"),
+                            "Std Trigger": st.column_config.NumberColumn("Std Trigger", format="%.2f"),
+                            "Avg Impact": st.column_config.NumberColumn("Avg Impact", format="%.2f"),
+                            "Std Impact": st.column_config.NumberColumn("Std Impact", format="%.2f"),
+                        },
         )
 
-# Lock Axes
-ax.set_ylim(45, 70)
-ax.set_xlim(150, 240)
+    #%% Display scatter of barrel speed vs trigger
 
-# Define middle points for quadrants
-x_mid = dkhit_group['Avg Trigger'].median()  # or a fixed value
-y_mid = dkhit_group['Avg Barrel Speed'].median()
+    st.subheader("Barrel Speed vs. Trigger to Impact", divider="yellow")
+    show_names = st.toggle("Show Player Names?",value=True)
 
-# Draw vertical and horizontal lines
-ax.axvline(x_mid, color="white", linestyle="--", linewidth=1.2)
-ax.axhline(y_mid, color="white", linestyle="--", linewidth=1.2)
+    batspeed_fig, ax = plt.subplots(figsize=(10, 5))
+    batspeed_fig.patch.set_facecolor("#000e29")
+    ax.set_facecolor("#000e29")
 
-# Color quadrants (light alpha so points still visible)
-ax.fill_betweenx([y_mid, 75], ax.get_xlim()[0], x_mid, color="#1b7e00", alpha=0.3)  # Top left
-ax.fill_betweenx([y_mid, 75], x_mid, ax.get_xlim()[1], color="#f1d71c", alpha=0.3)  # Top right
-ax.fill_betweenx([45, y_mid], x_mid, ax.get_xlim()[1], color="#ff0000", alpha=0.3)  # Bottom right
-ax.fill_betweenx([45, y_mid], ax.get_xlim()[0], x_mid, color="#f1d71c", alpha=0.3)  # Bottom left
+    # Scatter plot
+    ax.scatter(
+        dkhit_group['Avg Trigger'],
+        dkhit_group['Avg Barrel Speed'],
+        color="#f1d71c",
+        edgecolor="white",
+        s=90,
+        alpha=0.9,
+        zorder=5
+    )
 
-# Offsets to keep text inside the plot
-offset_x = 2   # units of X-axis (ms)
-offset_y = 1   # units of Y-axis (mph)
-
-ax.text(150 + offset_x, 70 - offset_y, "Short and Powerful", color="white", fontsize=8, weight="bold", ha="left", va="top") # Top-left
-ax.text(240 - offset_x, 70 - offset_y, "Powerful, but Lacking Quickness", color="white", fontsize=8, weight="bold", ha="right", va="top") # Top-right
-ax.text(240 - offset_x, 45 + offset_y, "Long and Slow", color="white", fontsize=8, weight="bold", ha="right", va="bottom") # Bottom-right
-ax.text(150 + offset_x, 45 + offset_y, "Quick to the Ball, but Lacking Impact", color="white", fontsize=8, weight="bold", ha="left", va="bottom") # Bottom-left
-
-# Labels
-ax.set_xlabel("Avg Trigger (ms)", color="white", fontsize=14, labelpad=10)
-ax.set_ylabel("Avg Barrel Speed (mph)", color="white", fontsize=14, labelpad=10)
-
-# Grid & ticks
-ax.grid(True, color="lightgray", linestyle="--", linewidth=0.5, alpha=0.5)
-ax.tick_params(colors="white", labelsize=12)
-
-# Spines
-for spine in ax.spines.values():
-    spine.set_color("white")
-
-# Render
-st.pyplot(batspeed_fig, use_container_width=True)
-
-
-#%% Rapsodo Hitting
-
-# st.subheader("Rapsodo Leaderboard", divider = "yellow")
-# if len(raphit_group) == 0:
-#     st.write("No Data Available for Selected Dates and Classes")
-# else:
-#     st.dataframe(
-#         highlight_ev(raphit_group[['Player', 'Class', 'Average EV', '90th pct EV', 'Max EV']]),
-#         hide_index=True,
-#     )
-
-# Rapsodo Pitching
-st.subheader("Release Points by Pitcher", divider="yellow")
-if len(player_release_stats) == 0:
-    st.write("No Data Available for Selected Dates and Classes")
-else:
-    chart, table = st.columns(2,gap='large')
-
-    with chart:
-
-            # Create figure
-            fig_release, ax_release = plt.subplots(figsize=(8, 3))
-            fig_release.patch.set_facecolor("#000e29")
-            ax_release.set_facecolor("#000e29")
-
-            # Scatter plot: X = Release Side, Y = Release Height
-            ax_release.scatter(
-                player_release_stats['Release Side_mean'],
-                player_release_stats['Release Height_mean'],
-                color="#f1d71c",
-                edgecolor="white",
-                s=80,
-                zorder=3
+    # Optional labels
+    for _, row in dkhit_group.iterrows():
+        if show_names:
+            ax.text(
+                row['Avg Trigger'],
+                row['Avg Barrel Speed'],
+                row['Player'],
+                fontsize=10,
+                color="white",
+                ha="left",
+                va="bottom",
+                alpha=0.9
             )
 
-            # Add player names next to points
-            for _, row in player_release_stats.iterrows():
-                ax_release.text(
-                    row['Release Side_mean'] + 0.05,  # small offset
-                    row['Release Height_mean'],
-                    row['full_name'],
-                    color='white',
-                    fontsize=10,
-                    va='center'
+    # Lock Axes
+    ax.set_ylim(45, 70)
+    ax.set_xlim(150, 240)
+
+    # Define middle points for quadrants
+    x_mid = dkhit_group['Avg Trigger'].median()  # or a fixed value
+    y_mid = dkhit_group['Avg Barrel Speed'].median()
+
+    # Draw vertical and horizontal lines
+    ax.axvline(x_mid, color="white", linestyle="--", linewidth=1.2)
+    ax.axhline(y_mid, color="white", linestyle="--", linewidth=1.2)
+
+    # Color quadrants (light alpha so points still visible)
+    ax.fill_betweenx([y_mid, 75], ax.get_xlim()[0], x_mid, color="#1b7e00", alpha=0.3)  # Top left
+    ax.fill_betweenx([y_mid, 75], x_mid, ax.get_xlim()[1], color="#f1d71c", alpha=0.3)  # Top right
+    ax.fill_betweenx([45, y_mid], x_mid, ax.get_xlim()[1], color="#ff0000", alpha=0.3)  # Bottom right
+    ax.fill_betweenx([45, y_mid], ax.get_xlim()[0], x_mid, color="#f1d71c", alpha=0.3)  # Bottom left
+
+    # Offsets to keep text inside the plot
+    offset_x = 2   # units of X-axis (ms)
+    offset_y = 1   # units of Y-axis (mph)
+
+    ax.text(150 + offset_x, 70 - offset_y, "Short and Powerful", color="white", fontsize=8, weight="bold", ha="left", va="top") # Top-left
+    ax.text(240 - offset_x, 70 - offset_y, "Powerful, but Lacking Quickness", color="white", fontsize=8, weight="bold", ha="right", va="top") # Top-right
+    ax.text(240 - offset_x, 45 + offset_y, "Long and Slow", color="white", fontsize=8, weight="bold", ha="right", va="bottom") # Bottom-right
+    ax.text(150 + offset_x, 45 + offset_y, "Quick to the Ball, but Lacking Impact", color="white", fontsize=8, weight="bold", ha="left", va="bottom") # Bottom-left
+
+    # Labels
+    ax.set_xlabel("Avg Trigger (ms)", color="white", fontsize=14, labelpad=10)
+    ax.set_ylabel("Avg Barrel Speed (mph)", color="white", fontsize=14, labelpad=10)
+
+    # Grid & ticks
+    ax.grid(True, color="lightgray", linestyle="--", linewidth=0.5, alpha=0.5)
+    ax.tick_params(colors="white", labelsize=12)
+
+    # Spines
+    for spine in ax.spines.values():
+        spine.set_color("white")
+
+    # Render
+    st.pyplot(batspeed_fig, use_container_width=True)
+
+
+    #%% Rapsodo Hitting
+
+    # st.subheader("Rapsodo Leaderboard", divider = "yellow")
+    # if len(raphit_group) == 0:
+    #     st.write("No Data Available for Selected Dates and Classes")
+    # else:
+    #     st.dataframe(
+    #         highlight_ev(raphit_group[['Player', 'Class', 'Average EV', '90th pct EV', 'Max EV']]),
+    #         hide_index=True,
+    #     )
+
+    #%% Show definitions doc
+
+    st.subheader("Diamond Kinetics Data Definitions", divider = "yellow")
+    st.pdf(r'app/documents/dk_definitions.pdf',height=600)
+
+
+#%% Display Pitching Underlying
+
+with pitching_underlying:
+    # Rapsodo Pitching
+    st.subheader("Release Points by Pitcher", divider="yellow")
+    if len(player_release_stats) == 0:
+        st.write("No Data Available for Selected Dates and Classes")
+    else:
+        chart, table = st.columns(2,gap='large')
+
+        with chart:
+
+                # Create figure
+                fig_release, ax_release = plt.subplots(figsize=(8, 3))
+                fig_release.patch.set_facecolor("#000e29")
+                ax_release.set_facecolor("#000e29")
+
+                # Scatter plot: X = Release Side, Y = Release Height
+                ax_release.scatter(
+                    player_release_stats['Release Side_mean'],
+                    player_release_stats['Release Height_mean'],
+                    color="#f1d71c",
+                    edgecolor="white",
+                    s=80,
+                    zorder=3
                 )
 
-            # Axes limits
-            ax_release.set_xlim(-3, 3)
-            ax_release.set_ylim(3, 7)
-            ax_release.yaxis.set_major_locator(MultipleLocator(1))
-
-            # Axis line and grid
-            ax_release.axvline(0, color="#f1d71c", linewidth=0.8)
-            ax_release.grid(True, color='lightgray', linestyle='--', linewidth=0.5)
-            ax_release.tick_params(colors='white', labelsize=12)
-
-            # Labels
-            ax_release.set_xlabel('Release Side (ft)', color='white', fontsize=14, labelpad=10)
-            ax_release.set_ylabel('Release Height (ft)', color='white', fontsize=14, labelpad=10)
-
-            # White spines
-            for spine in ax_release.spines.values():
-                spine.set_color('white')
-
-            # Display in Streamlit
-            st.pyplot(fig_release)
-
-    with table:
-        player_release_stats.rename(columns = {
-            "full_name": "Player",
-            "Release Side_mean": "Release Side",
-            "Release Height_mean": "Release Height"
-        }, inplace=True)
-        st.dataframe(player_release_stats,
-                    hide_index = True,
-                    column_order=("Player",
-                                "Release Side",
-                                "Release Height"),
-                    column_config={
-                    "Release Side": st.column_config.NumberColumn("Release Side", format="%.1f"),
-                    "Release Height": st.column_config.NumberColumn("Release Height", format="%.1f"),
-                    }
+                # Add player names next to points
+                for _, row in player_release_stats.iterrows():
+                    ax_release.text(
+                        row['Release Side_mean'] + 0.05,  # small offset
+                        row['Release Height_mean'],
+                        row['full_name'],
+                        color='white',
+                        fontsize=10,
+                        va='center'
                     )
 
-#%% show definitions doc
+                # Axes limits
+                ax_release.set_xlim(-3, 3)
+                ax_release.set_ylim(3, 7)
+                ax_release.yaxis.set_major_locator(MultipleLocator(1))
 
-st.subheader("Diamond Kinetics Data Definitions", divider = "yellow")
-st.pdf(r'app/documents/dk_definitions.pdf',height=600)
+                # Axis line and grid
+                ax_release.axvline(0, color="#f1d71c", linewidth=0.8)
+                ax_release.grid(True, color='lightgray', linestyle='--', linewidth=0.5)
+                ax_release.tick_params(colors='white', labelsize=12)
 
+                # Labels
+                ax_release.set_xlabel('Release Side (ft)', color='white', fontsize=14, labelpad=10)
+                ax_release.set_ylabel('Release Height (ft)', color='white', fontsize=14, labelpad=10)
+
+                # White spines
+                for spine in ax_release.spines.values():
+                    spine.set_color('white')
+
+                # Display in Streamlit
+                st.pyplot(fig_release)
+
+        with table:
+            player_release_stats.rename(columns = {
+                "full_name": "Player",
+                "Release Side_mean": "Release Side",
+                "Release Height_mean": "Release Height"
+            }, inplace=True)
+            st.dataframe(player_release_stats,
+                        hide_index = True,
+                        column_order=("Player",
+                                    "Release Side",
+                                    "Release Height"),
+                        column_config={
+                        "Release Side": st.column_config.NumberColumn("Release Side", format="%.1f"),
+                        "Release Height": st.column_config.NumberColumn("Release Height", format="%.1f"),
+                        }
+                        )
