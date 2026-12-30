@@ -118,7 +118,8 @@ if new_file is not None:
             "exit_velocity","potential_distance","player_id","bat_length"
         ]
         file_df = file_df.copy()
-        file_df = file_df.iloc[3:, 15:]
+        # DK puts two more header rows under the column names. Only real swings have a numeric time.
+        file_df = file_df[pd.to_numeric(file_df["swing.sensorTimeSeconds"], errors="coerce").notna()].iloc[:, 15:]
         file_df = file_df.drop(columns=["swing.sensorDateTime"])
         file_df.columns = cols
         file_df.reset_index(drop=True, inplace=True)
@@ -157,8 +158,9 @@ if new_file is not None:
             dk_upload = file_df[~file_df['uuid'].isin(swings.index)]
             if len(dk_upload) == 0:
                 st.success("Diamond Kinetics Hitting Data is Up To Date")
-            dk_upload = dk_upload.replace({np.nan: None})
-            records = dk_upload.to_dict(orient="records")
-            response = db.table("swings").insert(records).execute()
-            st.session_state.form_submitted = True
-            st.success("Diamond Kinetics Data Successfully Uploaded")
+            else:
+                dk_upload = dk_upload.replace({np.nan: None})
+                records = dk_upload.to_dict(orient="records")
+                response = db.table("swings").insert(records).execute()
+                st.session_state.form_submitted = True
+                st.success("Diamond Kinetics Data Successfully Uploaded")

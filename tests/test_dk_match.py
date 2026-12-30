@@ -60,7 +60,7 @@ def test_swings_before_the_first_tap_are_flagged():
 def dk_file(times, extra=0):
     head = [f"user.{i}" for i in range(14)] + ["user.battingOrientation"]
     cols = ["swing.uuid", "swing.date", "swing.sensorDateTime"] + [f"swing.{i}" for i in range(18)]
-    rows = [[None] * (len(head) + len(cols) + extra)] * 3
+    rows = [[None] * (len(head) + len(cols) + extra)] * 2   # DK repeats its headers in two rows
     for i, t in enumerate(times):
         rows.append(["x"] * 15 + [f"id{i}", "2027-01-15", "ignored", "2027-01-15 20:00:00"] + ["50"] * 10 + [str(t)] + ["1.5"] * 6 + ["9"] * extra)
     return pd.DataFrame(rows, columns=head + cols + ["player_id", "bat_length"][:extra])
