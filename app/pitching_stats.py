@@ -16,16 +16,22 @@ import re
 
 import pandas as pd
 
+import batting_stats
 from batting_stats import (BATTED_BALL_COUNTS, BATTED_BALL_HELP, add_batted_ball_rates, add_up, babip,
-                           batted_ball_counts, pa_counts, rate, season_of)
+                           batted_ball_counts, count_columns, pa_counts, rate, season_of)
 
 GAME_COUNTS = ['GS', 'W', 'L', 'SV']        # belong to a whole game, so they can't be split by batter
 COUNTS = ['TBF', 'AB', 'H', 'HR', 'BB', 'K', 'SF', 'IP', *GAME_COUNTS, *BATTED_BALL_COUNTS]     # IP is in outs
 COUNTING_COLUMNS = ['G', 'GS', 'IP', 'W', 'L', 'SV']
 RATE_COLUMNS = ['K%', 'BB%', 'GB%', 'LD%', 'FB%', 'BABIP', 'Pull%', 'Cent%', 'Oppo%']
-LOG_COLUMNS = ['player_id', 'game_id', 'season', 'level', 'home_away', 'is_scrimmage', 'batter_hand', *COUNTS]
+LOG_COLUMNS = ['player_id', 'game_id', 'season', 'level', 'home_away', 'is_scrimmage', 'batter_hand', 'count', 'count_group', *COUNTS]
+
+# The hitter being ahead means the pitcher is behind
+COUNT_GROUPS = {'Ahead': batting_stats.COUNT_GROUPS['Behind'], 'Even': batting_stats.COUNT_GROUPS['Even'],
+                'Behind': batting_stats.COUNT_GROUPS['Ahead']}
 
 STAT_HELP = {
+    'TBF': 'Batters faced',
     'GS': 'Games started',
     'IP': 'Innings pitched: 4.2 is four innings and two outs',
     'W': "Win, by high school rules: a starter needs 4 innings. Worked out from the score, so it can differ from the official book.",
@@ -151,6 +157,7 @@ def pitching_log(games, plate_appearances, pitches):
                    'batter_hand': {'R': 'RHB', 'L': 'LHB'}.get(pa.get('batter_handedness'), 'Unknown')}
             if pa['is_plate_appearance']:
                 counts = pa_counts(pa['result'], season)
+                row |= count_columns(pa, events_by_pa.get(pa['id'], []), COUNT_GROUPS)
                 row |= {'TBF': 1, **{c: counts.get(c, 0) for c in ('AB', 'H', 'HR', 'BB', 'K', 'SF')}, **batted_ball_counts(pa)}
             rows.append(row)
         for stat, pitcher in decisions(game, pas, events_by_pa).items():

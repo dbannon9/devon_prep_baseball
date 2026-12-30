@@ -8,6 +8,9 @@ import pitching_stats
 from db_utils import fetch_all
 
 
+ALL_COUNTS = [f'{balls}-{strikes}' for balls in range(4) for strikes in range(3)]
+
+
 # Kept for five minutes so changing a filter doesn't reload every pitch
 @st.cache_data(ttl=300, show_spinner="Loading game stats...")
 def load_game_logs(_client):
@@ -17,18 +20,23 @@ def load_game_logs(_client):
     return batting, pitching_stats.pitching_log(games, plate_appearances, pitches), game_list.game_table(games)
 
 
-def filter_games(log, games, key, filters, hand, boxes, split_help, scope=None, can_split=True):
-    """Draw every game filter and return (log, split levels?, split by hand?).
+def filter_games(log, games, key, stats, filters, hand, boxes, split_help, scope=None, can_split=True):
+    """Draw every game filter and return (log, split levels?, split counts?, columns for the Standard table).
 
-    `filters` ({log column: label}) and then `hand` (column, label) each get a multiselect in `boxes`, and the toggles
-    go in the last box. The game picker and any notes go underneath. `scope` narrows the log by choices made elsewhere.
+    `filters` ({log column: label}), `hand` (column, label) and the count each get a multiselect in `boxes`, in that
+    order, and the toggles go in the last box. The game picker and any notes go underneath. `scope` narrows the log by choices made elsewhere.
     """
-    *filter_boxes, toggle_box = boxes
+    *filter_boxes, count_box, toggle_box = boxes
     hand_field, hand_label = hand
     # Leaving a filter empty means everything
     picks = {field: col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{key}_{field}")
              for col, (field, label) in zip(filter_boxes, {**filters, hand_field: hand_label}.items())}
+    counts = count_box.multiselect("Count", [*stats.COUNT_GROUPS, *ALL_COUNTS], placeholder="All", key=f"{key}_count",
+                                   help="The count the at bat ended on (balls-strikes). " + "; ".join(
+                                       f"{name}: {', '.join(group)}" for name, group in stats.COUNT_GROUPS.items()))
     split_levels = toggle_box.toggle("Split levels", key=f"{key}_split_levels", help=split_help, disabled=not can_split)
+    split_counts = toggle_box.toggle("Split counts", key=f"{key}_split_counts",
+                                     help="Adds Ahead, Even and Behind rows, by the count each at bat ended on")
     scrimmages = toggle_box.toggle("Include scrimmages", value=True, key=f"{key}_scrimmages")
 
     if scope:
@@ -46,7 +54,10 @@ def filter_games(log, games, key, filters, hand, boxes, split_help, scope=None, 
         if len(unknown):
             show_note("L/R splits unavailable for", games.loc[games.index.isin(unknown), 'label'])
         log = log[log[hand_field].isin(hands)]
-    return log, split_levels and can_split, bool(hands)
+    if counts:
+        picked = {c for pick in counts for c in stats.COUNT_GROUPS.get(pick, [pick])}
+        log = log[log['count'].isin(picked)]
+    return log, split_levels and can_split, split_counts, standard_columns(stats, bool(hands), bool(counts) or split_counts)
 
 
 def show_note(text, labels):
@@ -93,15 +104,20 @@ def pick_games(log, games, key):
     return log[log['game_id'].isin(included)]
 
 
-def standard_columns(stats, split_by_hand):
-    """A win can't be split between righties and lefties, so drop whole-game stats when a hand is picked."""
-    whole_game = getattr(stats, 'GAME_COUNTS', []) if split_by_hand else []
-    return [c for c in stats.COUNTING_COLUMNS if c not in whole_game]
+def standard_columns(stats, by_hand, by_count):
+    """Leave out what can't be split: a win isn't for righties or lefties, and a steal has no final count."""
+    left_out = list(getattr(stats, 'GAME_COUNTS', [])) if by_hand or by_count else []
+    if by_count:
+        left_out += getattr(stats, 'RUNNING_COLUMNS', [])
+    columns = [c for c in stats.COUNTING_COLUMNS if c not in left_out]
+    if by_count and 'IP' in columns:        # few innings end up in each count, so show the batters too
+        columns.insert(columns.index('IP'), 'TBF')
+    return columns
 
 
 # Streamlit unpins everything if the pinned columns' set widths pass 60% of the table (100 each if not set).
 # These widths and short class names keep all three pinned on a phone.
-PINNED_WIDTHS = {'Season': 65, 'Class': 50, 'Level': 75}
+PINNED_WIDTHS = {'Season': 75, 'Class': 50, 'Level': 75}
 SHORT_CLASS = {'Freshman': 'Fr', 'Sophomore': 'So', 'Junior': 'Jr', 'Senior': 'Sr', 'Middle': 'MS'}
 
 
@@ -113,6 +129,8 @@ def show_table(title, table, stats, columns, labels, pinned, help=None):
     st.dataframe(
         batting_stats.style_table(table[[*labels, *columns]]),
         hide_index=True,
+        # Show a player's whole table: the default height hides the Total once counts are split
+        height=35 * (len(table) + 1) + 3 if 'Season' in labels else 'auto',
         column_config={c: st.column_config.Column(help=help.get(c), pinned=c in pinned,
                                                   width=PINNED_WIDTHS.get(c) if c in pinned else None)
                        for c in [*labels, *columns]},

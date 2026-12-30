@@ -161,7 +161,7 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
         st.write("No Game Data Available")
         return
 
-    minimum_box, *boxes = st.columns([1.6, 3, 3, 2], vertical_alignment="bottom")
+    minimum_box, *boxes = st.columns([1.6, 3, 3, 3, 2.5], vertical_alignment="bottom")
     label, column, default, unit = minimum
     least = minimum_box.number_input(label, min_value=0, value=default, key=f"{kind}_minimum",
                                      help="Only for the Rates table. Standard shows everyone.")
@@ -171,22 +171,25 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
             log = log[log['season'] == year_select]
         return log if level_select == "All" else log[log['level'] == level_select]
 
-    log, split_levels, split_by_hand = results_view.filter_games(
-        log, game_info, kind, {'home_away': "Home / Away"}, (hand_field, hand_label), boxes,
+    log, split_levels, split_counts, standard = results_view.filter_games(
+        log, game_info, kind, stats, {'home_away': "Home / Away"}, (hand_field, hand_label), boxes,
         "Gives each player a row for every level he played at. Set Level to All to use it.",
         scope=in_top_box, can_split=level_select == "All")
+    if split_counts:
+        log = log[log['count_group'].notna()]
     if log.empty:
         st.write("No games match these filters")
         return
 
-    leaders = batting_stats.leaderboard(log, stats.summarize, players_show, None if year_select == "All" else year_select, split_levels)
-    labels = ['Player', 'Class', 'Level']
+    leaders = batting_stats.leaderboard(log, stats.summarize, players_show, None if year_select == "All" else year_select,
+                                        split_levels, split_counts)
+    labels = ['Player', 'Class', 'Level', *(['Count'] if split_counts else [])]
     options = {'pinned': ['Player'], 'help': {'Class': "Today's class" if year_select == "All" else "Class during that season"}}
 
     qualified = leaders[leaders[column] >= least * unit].sort_values(rates_sort, ascending=False)
     results_view.show_table("Rates", qualified, stats, stats.RATE_COLUMNS, labels, **options)
     results_view.show_table("Standard", leaders.sort_values(standard_sort, ascending=False), stats,
-                            results_view.standard_columns(stats, split_by_hand), labels, **options)
+                            standard, labels, **options)
 
 with hitting_results:
     show_results("batting", batting_log, batting_stats, 'pitcher_hand', "Pitcher Hand", ("Min PA", 'PA', 10, 1), 'OPS', 'PA')
