@@ -427,7 +427,7 @@ def show_results(kind, log, stats, hand_field, hand_label):
     panel = st.expander("Filters and splits")
     log, split_levels, split_counts, standard = results_view.filter_games(
         log, game_info, f"{kind}_{player_select}", stats, {'level': "Level", 'home_away': "Home / Away"}, (hand_field, hand_label),
-        panel, panel.columns([3, 3, 3, 3, 2.5], vertical_alignment="bottom"),
+        panel, panel.columns(4),
         "Adds a row for each level under any season played at more than one")
     if log.empty:
         st.write("No games match these filters")

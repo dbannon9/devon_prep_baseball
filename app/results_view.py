@@ -23,11 +23,12 @@ def load_game_logs(_client):
 def filter_games(log, games, key, stats, filters, hand, panel, boxes, split_help, scope=None, can_split=True):
     """Draw every game filter and return (log, split levels?, split counts?, columns for the Standard table).
 
-    `filters` ({log column: label}), `hand` (column, label) and the count each get a multiselect in `boxes`, in that
-    order, and the toggles go in the last box. The game picker goes at the bottom of `panel`, the expander
-    holding the boxes. What's picked, and any notes, go underneath it so they show when it's closed. `scope` narrows the log by choices made elsewhere.
+    `panel` is the expander that holds the filters. In it, `boxes` get a multiselect for each of `filters`
+    ({log column: label}), `hand` (column, label) and the count, in that order. The game picker and the toggles share
+    the row below. What's picked, and any notes, go under the panel so they show when it's closed. `scope` narrows the
+    log by choices made elsewhere.
     """
-    *filter_boxes, count_box, toggle_box = boxes
+    *filter_boxes, count_box = boxes
     hand_field, hand_label = hand
     # Leaving a filter empty means everything
     picks = {field: col.multiselect(label, sorted(log[field].dropna().unique()), placeholder="All", key=f"{key}_{field}")
@@ -35,6 +36,9 @@ def filter_games(log, games, key, stats, filters, hand, panel, boxes, split_help
     counts = count_box.multiselect("Count", [*stats.COUNT_GROUPS, *ALL_COUNTS], placeholder="All", key=f"{key}_count",
                                    help="The count the at bat ended on (balls-strikes). " + "; ".join(
                                        f"{name}: {', '.join(group)}" for name, group in stats.COUNT_GROUPS.items()))
+    games_column, toggle_column = panel.columns([4, 5], vertical_alignment="bottom")
+    games_box = games_column.container(horizontal=True, vertical_alignment="bottom")
+    toggle_box = toggle_column.container(horizontal=True, horizontal_alignment="right")
     split_levels = toggle_box.toggle("Split levels", key=f"{key}_split_levels", help=split_help, disabled=not can_split)
     split_counts = toggle_box.toggle("Split counts", key=f"{key}_split_counts",
                                      help="Adds Ahead, Even and Behind rows, by the count each at bat ended on")
@@ -49,7 +53,7 @@ def filter_games(log, games, key, stats, filters, hand, panel, boxes, split_help
         if picked:
             log = log[log[field].isin(picked)]
 
-    log, games_picked, missing = pick_games(log, games, key, panel)
+    log, games_picked, missing = pick_games(log, games, key, games_box)
     unknown = []
     if hands:
         unknown = game_list.games_without_hands(log, hand_field, 'PA' if 'PA' in log else 'TBF')
@@ -74,13 +78,12 @@ def show_note(text, labels):
     st.caption(f":material/info: {text} {short}", help=full)
 
 
-def pick_games(log, games, key, panel):
+def pick_games(log, games, key, box):
     """Presets and a list where a click leaves a game out. Games left out stay out when the other filters change.
 
     Returns (log, what's picked, missing games to mention).
     """
-    row = panel.container(horizontal=True, vertical_alignment="bottom")
-    preset = row.segmented_control("Games", ["All", "Conference", "Non-Conference"], default="All", key=f"{key}_preset")
+    preset = box.segmented_control("Games", ["All", "Conference", "Non-Conference"], default="All", key=f"{key}_preset")
     pool = games[games.index.isin(log['game_id'])]
     if preset in ("Conference", "Non-Conference"):
         pool = pool[pool['conference'] == (preset == "Conference")]
@@ -101,7 +104,7 @@ def pick_games(log, games, key, panel):
         remember()
 
     # A popover because Streamlit doesn't allow an expander inside another one
-    with row.popover("Games included"):
+    with box.popover("Games included"):
         with st.container(horizontal=True):
             st.button("Select all", key=f"{box_key}_all", on_click=pick, args=(list(pool.index),))
             st.button("Clear all", key=f"{box_key}_none", on_click=pick, args=([],))

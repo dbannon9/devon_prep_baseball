@@ -162,7 +162,7 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
         return
 
     panel = st.expander("Filters and splits")
-    minimum_box, *boxes = panel.columns([1.6, 3, 3, 3, 2.5], vertical_alignment="bottom")
+    minimum_box, *boxes = panel.columns([1.6, 3, 3, 3])
     label, column, default, unit = minimum
     least = minimum_box.number_input(label, min_value=0, value=default, key=f"{kind}_minimum",
                                      help="Only for the Rates table. Standard shows everyone.")
