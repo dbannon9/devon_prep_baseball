@@ -161,7 +161,8 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
         st.write("No Game Data Available")
         return
 
-    minimum_box, *boxes = st.columns([1.6, 3, 3, 3, 2.5], vertical_alignment="bottom")
+    panel = st.expander("Filters and splits")
+    minimum_box, *boxes = panel.columns([1.6, 3, 3, 3, 2.5], vertical_alignment="bottom")
     label, column, default, unit = minimum
     least = minimum_box.number_input(label, min_value=0, value=default, key=f"{kind}_minimum",
                                      help="Only for the Rates table. Standard shows everyone.")
@@ -172,7 +173,7 @@ def show_results(kind, log, stats, hand_field, hand_label, minimum, rates_sort, 
         return log if level_select == "All" else log[log['level'] == level_select]
 
     log, split_levels, split_counts, standard = results_view.filter_games(
-        log, game_info, kind, stats, {'home_away': "Home / Away"}, (hand_field, hand_label), boxes,
+        log, game_info, kind, stats, {'home_away': "Home / Away"}, (hand_field, hand_label), panel, boxes,
         "Gives each player a row for every level he played at. Set Level to All to use it.",
         scope=in_top_box, can_split=level_select == "All")
     if split_counts:
