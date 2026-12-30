@@ -164,3 +164,39 @@ def test_leaderboard_rows_line_up_with_their_players_and_levels():
     assert sorted(split[show].values.tolist()) == [
         ['Adam Ash', 'Grad', 'JV', 1, 1], ['Ben Birch', 'Junior', 'JV', 1, 1], ['Ben Birch', 'Junior', 'Varsity', 1, 0]]
     bs.style_table(split[[*show, 'BA']]).to_html()
+
+
+def pitch(pa_id, balls, strikes, index=1, **more):
+    return {**event(pa_id, index, **more), 'balls_before': balls, 'strikes_before': strikes}
+
+
+def test_count_groups_cover_every_count_once():
+    counts = [c for group in bs.COUNT_GROUPS.values() for c in group]
+    assert sorted(counts) == [f'{b}-{s}' for b in range(4) for s in range(3)]
+
+
+def test_count_is_the_one_the_last_pitch_was_thrown_on():
+    pas = [pa(1, 1, 'Strikeout'), pa(2, 1, 'Single'), pa(3, 1, 'Hit By Pitch'), pa(4, 1, 'Intentional Walk'), pa(5, 1, 'Single')]
+    log, _ = bs.batting_log([GAME], pas, [
+        pitch(1, 0, 1, 1), pitch(1, 0, 2, 2), pitch(1, 3, 0, 3, pitch=False),   # a steal isn't a pitch
+        pitch(2, 1, 0), pitch(3, 4, 2)], PLAYERS)
+    assert log['count'].tolist() == ['0-2', '1-0', '3-2', '0-0', None]
+    assert log['count_group'].tolist() == ['Behind', 'Ahead', 'Even', 'Even', None]
+
+
+def test_split_counts_rows():
+    games = [GAME, {**GAME, 'id': 2, 'date': '2025-04-01'}, {**GAME, 'id': 3, 'level': 'Junior Varsity'}]
+    pas = [pa(1, 1, 'Single'), pa(2, 1, 'Strikeout'), pa(3, 1, 'Single', game_id=2), pa(4, 1, 'Single', game_id=3)]
+    log, _ = bs.batting_log(games, pas, [pitch(1, 2, 0), pitch(2, 0, 2), pitch(3, 0, 0), pitch(4, 0, 0)], PLAYERS)
+    i = bs.LEVEL_INDENT
+    table = bs.season_table(log, bs.summarize, 2026, split_counts=True)
+    assert table['Season'].tolist() == ['2026', f'{i}Ahead', f'{i}Even', f'{i}Behind', '2025', f'{i}Even',
+                                        'Total', f'{i}Ahead', f'{i}Even', f'{i}Behind']
+    assert table['PA'].tolist() == [3, 1, 1, 1, 1, 1, 4, 1, 2, 1]
+    both = bs.season_table(log[log['season'] == 2026], bs.summarize, 2026, split_levels=True, split_counts=True)
+    assert both['Season'].tolist() == ['2026', f'{i}2026', f'{i}Ahead', f'{i}Behind', f'{i}2026', f'{i}Even']
+
+    players = pd.DataFrame({'full_name': ['Adam Ash'], 'grad_year': [2026], 'class': ['Senior']}, index=[1])
+    leaders = bs.leaderboard(log, bs.summarize, players, split_counts=True).set_index('Count')
+    assert leaders['PA'].to_dict() == {'Ahead': 1, 'Behind': 1, 'Even': 2}
+    assert leaders.loc['Behind', 'K%'] == 1

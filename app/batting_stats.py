@@ -57,7 +57,16 @@ COUNTS = ['PA', 'AB', 'H', '1B', '2B', '3B', 'HR', 'BB', 'IBB', 'HBP', 'K', 'SF'
 COUNTING_COLUMNS = ['G', 'PA', 'H', '1B', '2B', '3B', 'HR', 'BB', 'HBP', 'R', 'RBI', 'SB', 'CS']
 RATE_COLUMNS = ['BA', 'OBP', 'SLG', 'OPS', 'wOBA', 'BB%', 'K%', 'ISO', 'BABIP',
                 'Pull%', 'Cent%', 'Oppo%']
-LOG_COLUMNS = ['player_id', 'game_id', 'season', 'date', 'level', 'home_away', 'is_scrimmage', 'pitcher_hand', *COUNTS, 'woba_points']
+LOG_COLUMNS = ['player_id', 'game_id', 'season', 'date', 'level', 'home_away', 'is_scrimmage', 'pitcher_hand', 'count', 'count_group',
+               *COUNTS, 'woba_points']
+
+# Balls-strikes before the last pitch, grouped from the hitter's side. Pitching turns Ahead and Behind around.
+COUNT_GROUPS = {
+    'Ahead': ['1-0', '2-0', '3-0', '2-1', '3-1'],
+    'Even': ['0-0', '1-1', '3-2'],
+    'Behind': ['0-1', '0-2', '1-2', '2-2'],
+}
+RUNNING_COLUMNS = ['R', 'SB', 'CS']         # not part of how an at bat ended, so they can't be split by count
 
 CLASS_BY_YEARS_LEFT = {0: 'Senior', 1: 'Junior', 2: 'Sophomore', 3: 'Freshman'}
 
@@ -125,6 +134,24 @@ def pa_counts(result, season):
     c['woba_points'] = (sum(weights[hit] * c.get(hit, 0) for hit in HITS.values())
                         + weights['uBB'] * (c.get('BB', 0) - c.get('IBB', 0)) + weights['HBP'] * c.get('HBP', 0))
     return c
+
+
+def final_count(pa, events):
+    """The count the last pitch was thrown on, like '1-2', or None if we don't know it."""
+    pitches = [e for e in events if e['is_pitch']]
+    if not pitches:     # an automatic intentional walk ends before any pitch
+        return '0-0' if pa['result'] == 'Intentional Walk' else None
+    last = max(pitches, key=lambda e: e['event_index'])
+    balls, strikes = last.get('balls_before'), last.get('strikes_before')
+    if pd.isna(balls) or pd.isna(strikes):
+        return None
+    # Some GameChanger hit by pitches list the pitch that hit him as ball 4 too
+    return f'{min(int(balls), 3)}-{min(int(strikes), 2)}'
+
+
+def count_columns(pa, events, groups):
+    count = final_count(pa, events)
+    return {'count': count, 'count_group': next((name for name, counts in groups.items() if count in counts), None)}
 
 
 def batted_ball_counts(pa):
@@ -207,7 +234,7 @@ def batting_log(games, plate_appearances, pitches, players):
         if pa['is_plate_appearance']:
             counts = {**pa_counts(pa['result'], season), **batted_ball_counts(pa)}
             counts['RBI'] = _rbi(pa['result'], events[-1] if events else None)
-            rows.append({**shared, 'player_id': batter, **counts})
+            rows.append({**shared, 'player_id': batter, **count_columns(pa, events, COUNT_GROUPS), **counts})
 
         for e in events:
             text = e.get('description') or ''
@@ -344,10 +371,11 @@ def _level_label(log):
     return f'{len(levels)} Levels'
 
 
-def season_table(log, summarize, grad_year, split_levels=False):
+def season_table(log, summarize, grad_year, split_levels=False, split_counts=False):
     """One row per season, newest first, then a Total row when there's more than one season.
 
     With split_levels, a season played at two or more levels is followed by an indented row for each one.
+    With split_counts, Ahead, Even and Behind rows follow each season (or each of its levels) and the Total.
     """
     def row(rows, label, player_class):
         out = summarize(rows, [])
@@ -355,33 +383,44 @@ def season_table(log, summarize, grad_year, split_levels=False):
             out.insert(i, name, value)
         return out
 
+    def add(rows, label, player_class, with_counts=True):
+        table.append(row(rows, label, player_class))
+        if split_counts and with_counts:
+            for group in COUNT_GROUPS:
+                in_group = rows[rows['count_group'] == group]
+                if len(in_group):
+                    table.append(row(in_group, LEVEL_INDENT + group, player_class))
+
     table = []
     seasons = sorted(log['season'].unique(), reverse=True)
     for season in seasons:
         in_season = log[log['season'] == season]
         player_class = class_in_season(grad_year, season)
-        table.append(row(in_season, str(season), player_class))
         levels = sorted(in_season['level'].unique(), key=lambda v: (LEVEL_ORDER.index(v) if v in LEVEL_ORDER else 9, v))
-        if split_levels and len(levels) > 1:
-            table += [row(in_season[in_season['level'] == level], f'{LEVEL_INDENT}{season}', player_class) for level in levels]
+        show_levels = split_levels and len(levels) > 1
+        add(in_season, str(season), player_class, with_counts=not show_levels)
+        for level in levels if show_levels else []:
+            add(in_season[in_season['level'] == level], f'{LEVEL_INDENT}{season}', player_class)
     if len(seasons) > 1:
-        table.append(row(log, 'Total', ''))
+        add(log, 'Total', '')
     return pd.concat(table, ignore_index=True)
 
 
-def leaderboard(log, summarize, players, season=None, split_levels=False):
-    """One row per player, or per player and level with split_levels.
+def leaderboard(log, summarize, players, season=None, split_levels=False, split_counts=False):
+    """One row per player, or one for each level and/or count group he has with the splits on.
 
     `players` is indexed by id with full_name, grad_year and class (today's). Pass the season to show the class
     each player was in then.
     """
-    by = ['player_id', 'level'] if split_levels else ['player_id']
+    by = ['player_id', *(['level'] if split_levels else []), *(['count_group'] if split_counts else [])]
     out = summarize(log, by)
     who = players.loc[out['player_id']]
     labels = log.groupby(by, sort=False)[['level']].apply(lambda rows: _level_label(rows))
     out['Player'] = who['full_name'].to_numpy()
     out['Class'] = who['class'].to_numpy() if season is None else [class_in_season(y, season) for y in who['grad_year']]
     out['Level'] = labels.to_numpy()     # same groups in the same order as summarize
+    if split_counts:
+        out['Count'] = out['count_group']
     return out
 
 

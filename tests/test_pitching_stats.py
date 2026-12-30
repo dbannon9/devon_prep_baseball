@@ -186,3 +186,15 @@ def test_scrimmages_are_marked():
     g.pitch(1, A)
     for extra, expected in (({}, False), ({'is_scrimmage': None}, False), ({'is_scrimmage': True}, True)):
         assert set(ps.pitching_log([{**g.game(), **extra}], g.pas, g.events)['is_scrimmage']) == {expected}
+
+
+def test_pitcher_is_ahead_when_the_hitter_is_behind():
+    g = Game()
+    for result in ('Strikeout', 'Walk', 'Single'):
+        g.face(1, 1, result)
+    for e, (balls, strikes) in zip(g.events, [(0, 2), (3, 1), (3, 2)]):
+        e.update(balls_before=balls, strikes_before=strikes)
+    log = ps.pitching_log([g.game()], g.pas, g.events)
+    log = log[log['TBF'] > 0]
+    assert log['count'].tolist() == ['0-2', '3-1', '3-2']
+    assert log['count_group'].tolist() == ['Ahead', 'Behind', 'Even']
